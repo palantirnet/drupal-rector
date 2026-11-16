@@ -12,6 +12,10 @@ release-by-release.
 
 ## [Unreleased]
 
+### Added
+
+- **`DrupalSetList::UPSTREAM_PHP_PHPUNIT` (opt-in)** — registers five upstream Rector rules individually: `ExplicitNullableParamTypeRector`, `RemoveReflectionSetAccessibleCallsRector`, `RenameCastRector` (`boolean`/`integer`/`double`/`binary`), `RemoveFuncCallRector` (`curl_close`, `curl_share_close`, `finfo_close`, `imagedestroy`, `xml_parser_free`) and rector-phpunit's `UseSpecificWillMethodRector`. They fix PHP 8.4/8.5 deprecations and deprecated PHPUnit stub helpers, and the rewrites run on PHP 8.1+ and PHPUnit 9.6+. They are not in `COMPOSER_BASED` or any `Drupal*SetList`, because the PHP-version sets follow the `php` constraint in `composer.json` and so skip the 8.4 and 8.5 rules on most contrib. The set raises Rector's target PHP version to 8.4 when it is lower, which `ExplicitNullableParamTypeRector` needs; an explicit `->withPhpVersion()` wins.
+
 ### Fixed
 
 - `HookConvertRector` no longer writes an invalid `services.yml`. The new entry now follows the indentation of the existing entries (it was always two spaces), replaces an empty `services: {}` or `services: ~`, and is added at the end of the `services:` section instead of the end of the file. When the file can not be extended safely it is left untouched.
