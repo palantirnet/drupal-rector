@@ -15,7 +15,8 @@ use Rector\PhpParser\Printer\BetterStandardPrinter;
  * hookconvertrector_entity_field_access() documents hook_field_access(), so
  * the doxygen alone points to a hookconvertrector_entity module. That module
  * does not exist, so the hook name comes from the function name. A real
- * submodule (hookconvertrector_extra) and another module (locale) keep their
+ * submodule (hookconvertrector_extra), a neighbouring module
+ * (hookconvertrector_sibling) and another module (locale) keep their
  * module argument.
  */
 class HookConvertRectorWrongDocblockTest extends AbstractDrupalRectorTestCase
@@ -30,6 +31,7 @@ class HookConvertRectorWrongDocblockTest extends AbstractDrupalRectorTestCase
         $this->assertStringNotContainsString('hookconvertrector_entity', $hookClass);
         $this->assertStringContainsString("#[Hook('form_alter', module: 'hookconvertrector_extra')]", $hookClass);
         $this->assertStringContainsString("#[Hook('form_hookconvertrector_settings_alter', module: 'locale')]", $hookClass);
+        $this->assertStringContainsString("#[Hook('form_alter', module: 'hookconvertrector_sibling')]", $hookClass);
     }
 
     public function provideConfigFilePath(): string

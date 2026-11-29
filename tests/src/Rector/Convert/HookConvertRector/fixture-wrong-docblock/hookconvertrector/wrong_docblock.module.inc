@@ -17,6 +17,14 @@ function hookconvertrector_extra_form_alter(&$form, $form_state, $form_id)
 }
 
 /**
+ * Implements hook_form_alter().
+ */
+function hookconvertrector_sibling_form_alter(&$form, $form_state, $form_id)
+{
+    $form['#sibling'] = TRUE;
+}
+
+/**
  * Implements hook_form_FORM_ID_alter().
  */
 function locale_form_hookconvertrector_settings_alter(&$form, $form_state)
@@ -43,6 +51,15 @@ function hookconvertrector_entity_field_access($operation, $field_definition, $a
 function hookconvertrector_extra_form_alter(&$form, $form_state, $form_id)
 {
     \Drupal::service(\Drupal\hookconvertrector\Hook\WrongDocblockHooks::class)->extraFormAlter($form, $form_state, $form_id);
+}
+
+/**
+ * Implements hook_form_alter().
+ */
+#[\Drupal\Core\Hook\Attribute\LegacyHook]
+function hookconvertrector_sibling_form_alter(&$form, $form_state, $form_id)
+{
+    \Drupal::service(\Drupal\hookconvertrector\Hook\WrongDocblockHooks::class)->siblingFormAlter($form, $form_state, $form_id);
 }
 
 /**
