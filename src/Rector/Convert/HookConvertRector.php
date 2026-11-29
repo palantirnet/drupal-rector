@@ -392,6 +392,14 @@ CODE_SAMPLE
      * the user entity type. The current module name is preferred by the method
      * then the shortest possible module name producing a match is returned.
      *
+     * If the doxygen names the wrong hook, the shortest match can be a module
+     * that does not exist. For example, mymodule_entity_field_access() with
+     * "Implements hook_field_access()" matches the mymodule_entity module. When
+     * the matched module name starts with the current module name and no such
+     * module exists in the current module's directory, the doxygen is wrong.
+     * Drupal itself calls the function for the current module, so the hook name
+     * is taken from the function name instead.
+     *
      * @param Function_ $node
      *                        A function node
      *
@@ -413,12 +421,55 @@ CODE_SAMPLE
             // And now find the module and the hook.
             foreach ([$this->module, '.+?'] as $module) {
                 if (preg_match("/^(?<module>$module)$hookRegex$/", $functionName, $matches)) {
+                    if ($this->module !== ''
+                        && $matches['module'] !== $this->module
+                        && str_starts_with($matches['module'], $this->module.'_')
+                        && !$this->moduleExistsInModuleDir($matches['module'])) {
+                        return [
+                            'module' => $this->module,
+                            'hook' => substr($functionName, strlen($this->module) + 1),
+                        ];
+                    }
+
                     return $matches;
                 }
             }
         }
 
         return [];
+    }
+
+    /**
+     * Checks whether a module with the given name exists in the module's directory.
+     *
+     * This covers submodules, which are the only place where the current
+     * module would implement a hook for a module whose name starts with its
+     * own name.
+     *
+     * @param string $module
+     *                       The module name to look for
+     *
+     * @return bool
+     *              TRUE if a $module.info.yml file exists in the current module's directory
+     */
+    protected function moduleExistsInModuleDir(string $module): bool
+    {
+        if ($this->moduleDir === '' || !is_dir($this->moduleDir)) {
+            return false;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveCallbackFilterIterator(
+                new \RecursiveDirectoryIterator($this->moduleDir, \FilesystemIterator::SKIP_DOTS),
+                static fn (\SplFileInfo $file): bool => !in_array($file->getFilename(), ['.git', 'node_modules', 'vendor'], true),
+            ),
+        );
+        foreach ($iterator as $file) {
+            if ($file->getFilename() === "$module.info.yml") {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
