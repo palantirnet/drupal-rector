@@ -18,7 +18,7 @@ release-by-release.
 
 ### Fixed
 
-- `HookConvertRector` no longer loses the current module's hook when the docblock names a hook that resolves to a module next to or inside the current module. The converted method now gets both `#[Hook('<function name minus the current module>')]`, which is what Drupal 11.3+ runs for the unconverted function, and `#[Hook('<docblock hook>', module: '<docblock module>')]`. Previously it only got the latter, so on 11.3+ the hook stopped running when that module wasn't installed and moved to the other module when it was.
+- `HookConvertRector` no longer loses the current module's hook when the docblock names a hook that resolves to a module next to or inside the current module. The converted method now gets both `#[Hook('<function name minus the current module>')]`, which is what Drupal 11.3+ runs for the unconverted function, and `#[Hook('<docblock hook>', module: '<docblock module>')]`. Previously it only got the latter, so on 11.3+ the hook stopped running when that module wasn't installed and moved to the other module when it was. ([#475](https://github.com/palantirnet/drupal-rector/pull/475))
 
 ## [1.2.1] — 2026-11-29
 
