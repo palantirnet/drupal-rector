@@ -47,5 +47,7 @@ return Architecture::define()
         // multiple classes on single file
         Psr4Preset::CLASSES_MUST_MATCH_COMPOSER => [
             __DIR__ . '/tests/src/Drupal10/Rector/Deprecation/ActionAnnotationToAttributeRector/BackwardsCompatibilityActionAnnotationToAttributeRectorTest.php',
+            // Drupal module fixture class (Drupal\classcounter namespace), not autoloaded
+            __DIR__ . '/tests/src/Rector/Convert/HookConvertRector/fixture-class-counter/src/Hook/CounterHooks.php',
         ],
     ]);

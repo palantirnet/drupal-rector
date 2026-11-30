@@ -12,6 +12,10 @@ release-by-release.
 
 ## [Unreleased]
 
+### Changed
+
+- `HookConvertRector` now decides per file, from `DrupalRectorSettings`, whether to leave a `#[LegacyHook]` wrapper and write a `services.yml` entry. Modules keep both by default; with backwards compatibility disabled or a minimum supported core of 11.1.0 or higher the procedural function is removed instead. Themes never get a wrapper, and are skipped (left untouched) while backwards compatibility is on and the minimum supported core is below 11.3.0, converted otherwise. ([#436](https://github.com/palantirnet/drupal-rector/pull/436))
+
 ## [1.2.1] — 2026-11-29
 
 ### Added
