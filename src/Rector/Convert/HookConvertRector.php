@@ -90,6 +90,18 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
 
     private bool $isDryRun;
 
+    /**
+     * Runs the other active rules over hook bodies before they are converted.
+     *
+     * Only set when the container was wired in, see NestedRuleRunner::register().
+     */
+    private ?NestedRuleRunner $nestedRuleRunner = null;
+
+    /**
+     * True while the nested rule run is in progress; makes this rule inert.
+     */
+    private bool $nested = false;
+
     public function __construct(BetterStandardPrinter $printer, private readonly DrupalRectorSettings $drupalRectorSettings)
     {
         $this->isDryRun = in_array('--'.Option::DRY_RUN, $_SERVER['argv'] ?? []) || in_array('-'.Option::DRY_RUN_SHORT, $_SERVER['argv'] ?? []);
@@ -101,6 +113,14 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
             }
         } catch (\OutOfBoundsException $e) {
         }
+    }
+
+    /**
+     * @internal
+     */
+    public function useNestedRuleRunner(?NestedRuleRunner $runner): void
+    {
+        $this->nestedRuleRunner = $runner;
     }
 
     public function getRuleDefinition(): RuleDefinition
@@ -161,6 +181,9 @@ CODE_SAMPLE
 
     public function refactor(Node $node): Node|int|null
     {
+        if ($this->nested) {
+            return null;
+        }
         $filePath = $this->getFile()->getFilePath();
         $ext = pathinfo($filePath, \PATHINFO_EXTENSION);
         if (!in_array($ext, ['inc', 'module', 'theme'])) {
@@ -199,6 +222,17 @@ CODE_SAMPLE
                     if ($this->getName($attribute->name) == 'Drupal\\Core\\Hook\\Attribute\\LegacyHook') {
                         return null;
                     }
+                }
+            }
+
+            if ($this->module && $this->nestedRuleRunner && $this->willBeConverted($node)) {
+                // Rector visits parents first, so the deprecation rules have not
+                // seen this body yet and would never see the hook class copy.
+                $this->nested = true;
+                try {
+                    $node->stmts = $this->nestedRuleRunner->run($node->stmts, $this->getFile());
+                } finally {
+                    $this->nested = false;
                 }
             }
 
@@ -375,26 +409,54 @@ CODE_SAMPLE
         ];
     }
 
+    /**
+     * Hooks that must stay procedural.
+     */
+    private const PROCEDURAL_ONLY_HOOKS = [
+        'hook_info',
+        'install',
+        'install_tasks',
+        'install_tasks_alter',
+        'module_implements_alter',
+        'removed_post_updates',
+        'requirements',
+        'schema',
+        'uninstall',
+        'update_dependencies',
+        'update_last_removed',
+    ];
+
+    /**
+     * Whether createMethodFromFunction() will turn this function into a method.
+     */
+    protected function willBeConverted(Function_ $node): bool
+    {
+        $readings = $this->getHookAndModuleName($node);
+
+        return $readings !== [] && !self::hasProceduralOnlyHook($readings);
+    }
+
+    /**
+     * Whether any reading of a function is a hook that must stay procedural.
+     *
+     * @param list<array{hook: string, module: string}> $readings
+     */
+    private static function hasProceduralOnlyHook(array $readings): bool
+    {
+        foreach ($readings as $reading) {
+            if (in_array($reading['hook'], self::PROCEDURAL_ONLY_HOOKS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function createMethodFromFunction(Function_ $node): ?ClassMethod
     {
         if ($readings = $this->getHookAndModuleName($node)) {
-            $procOnly = [
-                'hook_info',
-                'install',
-                'install_tasks',
-                'install_tasks_alter',
-                'module_implements_alter',
-                'removed_post_updates',
-                'requirements',
-                'schema',
-                'uninstall',
-                'update_dependencies',
-                'update_last_removed',
-            ];
-            foreach ($readings as $reading) {
-                if (in_array($reading['hook'], $procOnly)) {
-                    return null;
-                }
+            if (self::hasProceduralOnlyHook($readings)) {
+                return null;
             }
             // Resolve __FUNCTION__ and unqualify things so TRUE doesn't
             // become \TRUE.

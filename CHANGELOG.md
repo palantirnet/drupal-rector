@@ -12,12 +12,17 @@ release-by-release.
 
 ## [Unreleased]
 
+### Added
+
+- `HookConvertRector` can now run in the same Rector run as the deprecation rules. Load `DrupalSetList::HOOK_CONVERT` next to your set, and deprecated calls inside a hook body are fixed before the body is moved into the hook class. Before, that needed a second run, because Rector visits a function before its body and the generated hook class is never processed. A plain `rule(HookConvertRector::class)` and the two-pass setup keep working. The hook class keeps fully-qualified names.
+
 ### Changed
 
 - `HookConvertRector` now decides per file, from `DrupalRectorSettings`, whether to leave a `#[LegacyHook]` wrapper and write a `services.yml` entry. Modules keep both by default; with backwards compatibility disabled or a minimum supported core of 11.1.0 or higher the procedural function is removed instead. Themes never get a wrapper, and are skipped (left untouched) while backwards compatibility is on and the minimum supported core is below 11.3.0, converted otherwise. ([#436](https://github.com/palantirnet/drupal-rector/pull/436))
 
 ### Fixed
 
+- Rules no longer wrap code that is already inside the `deprecatedCallable` of a hand-written `DeprecationHelper::backwardsCompatibleCall()` a second time when PHPStan loses the call context, for example on the left side of `??`, in a ternary branch after `isset()`, or in a closure with `use`. The base rector now also tags the nodes of every `deprecatedCallable` argument from the syntax tree. ([#476](https://github.com/palantirnet/drupal-rector/issues/476))
 - `HookConvertRector` no longer loses the current module's hook when the docblock names a hook that resolves to a module next to or inside the current module. The converted method now gets both `#[Hook('<function name minus the current module>')]`, which is what Drupal 11.3+ runs for the unconverted function, and `#[Hook('<docblock hook>', module: '<docblock module>')]`. Previously it only got the latter, so on 11.3+ the hook stopped running when that module wasn't installed and moved to the other module when it was. ([#475](https://github.com/palantirnet/drupal-rector/pull/475))
 
 ## [1.2.1] — 2026-11-29
