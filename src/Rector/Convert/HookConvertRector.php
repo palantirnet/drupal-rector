@@ -44,6 +44,13 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
     protected string $moduleDir = '';
 
     /**
+     * Cache for moduleExistsNearModule(), keyed by module directory and module.
+     *
+     * @var array<string, bool>
+     */
+    private array $moduleExistsCache = [];
+
+    /**
      * Whether any converted method needed StringTranslationTrait.
      *
      * Set when a t() call is rewritten to $this->t(); consumed when the hook
@@ -459,6 +466,19 @@ CODE_SAMPLE
      * the user entity type. The current module name is preferred by the method
      * then the shortest possible module name producing a match is returned.
      *
+     * If the doxygen names the wrong hook, the shortest match can be a module
+     * that does not exist. For example, mymodule_entity_field_access() with
+     * "Implements hook_field_access()" matches the mymodule_entity module, and
+     * mymodule_bar_baz_qux() with "Implements hook_bar_baz_qux()" in the
+     * mymodule_bar module matches the shorter module mymodule. When the matched
+     * module differs from the current module, the function name starts with
+     * the current module name and no such module exists near the current
+     * module, the doxygen is wrong. For a missing module, Drupal's procedural
+     * discovery attributes the function to the current module (11.1+), so the
+     * hook name is taken from the function name instead. A real submodule or
+     * neighbouring module keeps the module from the doxygen, which matches
+     * Drupal 11.2 and earlier.
+     *
      * @param Function_ $node
      *                        A function node
      *
@@ -480,12 +500,74 @@ CODE_SAMPLE
             // And now find the module and the hook.
             foreach ([$this->module, '.+?'] as $module) {
                 if (preg_match("/^(?<module>$module)$hookRegex$/", $functionName, $matches)) {
+                    if ($this->module !== ''
+                        && $matches['module'] !== $this->module
+                        && str_starts_with($functionName, $this->module.'_')
+                        && !$this->moduleExistsNearModule($matches['module'])) {
+                        return [
+                            'module' => $this->module,
+                            'hook' => substr($functionName, strlen($this->module) + 1),
+                        ];
+                    }
+
                     return $matches;
                 }
             }
         }
 
         return [];
+    }
+
+    /**
+     * Checks whether a module with the given name exists near the current module.
+     *
+     * "Near" means inside the current module's directory (submodules) or next
+     * to it, in the parent directory (a separately shipped module, for example
+     * in modules/contrib or in the same project).
+     *
+     * @param string $module
+     *                       The module name to look for
+     *
+     * @return bool
+     *              TRUE if a $module.info.yml file exists in or next to the current module's directory
+     */
+    protected function moduleExistsNearModule(string $module): bool
+    {
+        $key = "$this->moduleDir\0$module";
+        if (isset($this->moduleExistsCache[$key])) {
+            return $this->moduleExistsCache[$key];
+        }
+
+        return $this->moduleExistsCache[$key] = $this->findModuleInfoFile($module);
+    }
+
+    private function findModuleInfoFile(string $module): bool
+    {
+        if ($this->moduleDir === '' || !is_dir($this->moduleDir)) {
+            return false;
+        }
+        if (is_file(dirname($this->moduleDir)."/$module/$module.info.yml")) {
+            return true;
+        }
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveCallbackFilterIterator(
+                    new \RecursiveDirectoryIterator($this->moduleDir, \FilesystemIterator::SKIP_DOTS),
+                    static fn (\SplFileInfo $file): bool => !in_array($file->getFilename(), ['.git', 'node_modules', 'vendor'], true),
+                ),
+                \RecursiveIteratorIterator::LEAVES_ONLY,
+                \RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+            foreach ($iterator as $file) {
+                if ($file->getFilename() === "$module.info.yml") {
+                    return true;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // An unreadable directory: treat the module as not found.
+        }
+
+        return false;
     }
 
     /**
