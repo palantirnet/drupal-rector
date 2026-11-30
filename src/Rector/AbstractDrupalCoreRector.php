@@ -14,6 +14,8 @@ use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Return_;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitorAbstract;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\MethodReflection;
 use Rector\Contract\Rector\ConfigurableRectorInterface;
@@ -23,6 +25,19 @@ use Symplify\RuleDocGenerator\Contract\DocumentedRuleInterface;
 
 abstract class AbstractDrupalCoreRector extends AbstractRector implements ConfigurableRectorInterface, DocumentedRuleInterface
 {
+    /**
+     * Node attribute: true when the node is inside the deprecatedCallable of a
+     * DeprecationHelper::backwardsCompatibleCall().
+     */
+    public const IN_BC_DEPRECATED_CALLABLE = 'drupal_rector_in_bc_deprecated_callable';
+
+    /**
+     * Per file: whether its source mentions backwardsCompatibleCall at all.
+     *
+     * @var \WeakMap<\Rector\ValueObject\Application\File, bool>|null
+     */
+    private static ?\WeakMap $filesWithBcCalls = null;
+
     /**
      * @var array|VersionedConfigurationInterface[]
      */
@@ -49,6 +64,15 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
             return false;
         }
 
+        // PHPStan drops its function call stack in some scopes (MutatingScope
+        // builds them with an empty stack), e.g. both sides of `??`, ternary
+        // branches after isset() and later statements in a closure. So tag
+        // everything inside a deprecatedCallable from the syntax tree first.
+        // This can go once the minimum PHPStan keeps the stack there.
+        if ($this->isTaggedInBackwardsCompatibleCall($node)) {
+            return true;
+        }
+
         $scope = $node->getAttribute(AttributeKey::SCOPE);
         // Rector 2.8 leaves some nodes without a scope (seen in test classes);
         // calling through null aborted the whole file.
@@ -71,6 +95,104 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
         }
 
         return false;
+    }
+
+    /**
+     * Whether the node sits inside the deprecatedCallable argument of a
+     * DeprecationHelper::backwardsCompatibleCall(), based on the syntax tree.
+     *
+     * The file is tagged once: every node gets an explicit true/false
+     * attribute. A node without the attribute (a new file, or a node created by
+     * an earlier rector) triggers a re-tag of the current file.
+     */
+    private function isTaggedInBackwardsCompatibleCall(Node $node): bool
+    {
+        $tag = $node->getAttribute(self::IN_BC_DEPRECATED_CALLABLE);
+        if ($tag === null) {
+            try {
+                $file = $this->getFile();
+            } catch (\Throwable) {
+                return false;
+            }
+            // Most files have no hand-written wrapper at all: skip the walk.
+            self::$filesWithBcCalls ??= new \WeakMap();
+            self::$filesWithBcCalls[$file] ??= stripos($file->getFileContent(), 'backwardsCompatibleCall') !== false;
+            if (self::$filesWithBcCalls[$file] === false) {
+                return false;
+            }
+            $this->tagBackwardsCompatibleCalls($file->getNewStmts());
+            $tag = $node->getAttribute(self::IN_BC_DEPRECATED_CALLABLE);
+            if ($tag === null) {
+                // Not part of the file's statements (created by another rector);
+                // remember that so the file is not re-tagged for this node again.
+                $node->setAttribute(self::IN_BC_DEPRECATED_CALLABLE, false);
+                $tag = false;
+            }
+        }
+
+        return $tag === true;
+    }
+
+    /**
+     * @param Node[] $stmts
+     */
+    private function tagBackwardsCompatibleCalls(array $stmts): void
+    {
+        $outer = new class($this) extends NodeVisitorAbstract {
+            public function __construct(private readonly AbstractDrupalCoreRector $rector)
+            {
+            }
+
+            public function enterNode(Node $node)
+            {
+                if ($node->getAttribute(AbstractDrupalCoreRector::IN_BC_DEPRECATED_CALLABLE) !== true) {
+                    $node->setAttribute(AbstractDrupalCoreRector::IN_BC_DEPRECATED_CALLABLE, false);
+                }
+                if ($node instanceof Node\Expr\StaticCall) {
+                    $callable = $this->rector->findDeprecatedCallable($node);
+                    if ($callable !== null) {
+                        $inner = new NodeTraverser(new class extends NodeVisitorAbstract {
+                            public function enterNode(Node $node)
+                            {
+                                $node->setAttribute(AbstractDrupalCoreRector::IN_BC_DEPRECATED_CALLABLE, true);
+
+                                return null;
+                            }
+                        });
+                        $inner->traverse([$callable]);
+                    }
+                }
+
+                return null;
+            }
+        };
+
+        (new NodeTraverser($outer))->traverse($stmts);
+    }
+
+    /**
+     * @internal used by the tagging visitor
+     */
+    public function findDeprecatedCallable(Node\Expr\StaticCall $call): ?Node\Expr
+    {
+        if (!$call->name instanceof Node\Identifier
+            || strtolower($call->name->toString()) !== 'backwardscompatiblecall'
+            || !$call->class instanceof Node\Name
+            || !$this->isName($call->class, DeprecationHelper::class)
+        ) {
+            return null;
+        }
+
+        foreach ($call->args as $position => $arg) {
+            if (!$arg instanceof Node\Arg || $arg->unpack) {
+                continue;
+            }
+            if ($arg->name !== null ? $arg->name->toString() === 'deprecatedCallable' : $position === 3) {
+                return $arg->value;
+            }
+        }
+
+        return null;
     }
 
     public function refactor(Node $node)
