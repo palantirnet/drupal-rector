@@ -12,6 +12,10 @@ release-by-release.
 
 ## [Unreleased]
 
+### Added
+
+- `HookConvertRector` can now run in the same Rector run as the deprecation rules. Load `DrupalSetList::HOOK_CONVERT` next to your set, and deprecated calls inside a hook body are fixed before the body is moved into the hook class. Before, that needed a second run, because Rector visits a function before its body and the generated hook class is never processed. A plain `rule(HookConvertRector::class)` and the two-pass setup keep working. The hook class keeps fully-qualified names.
+
 ### Changed
 
 - `HookConvertRector` now decides per file, from `DrupalRectorSettings`, whether to leave a `#[LegacyHook]` wrapper and write a `services.yml` entry. Modules keep both by default; with backwards compatibility disabled or a minimum supported core of 11.1.0 or higher the procedural function is removed instead. Themes never get a wrapper, and are skipped (left untouched) while backwards compatibility is on and the minimum supported core is below 11.3.0, converted otherwise. ([#436](https://github.com/palantirnet/drupal-rector/pull/436))
