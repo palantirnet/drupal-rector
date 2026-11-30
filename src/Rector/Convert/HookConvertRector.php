@@ -377,8 +377,7 @@ CODE_SAMPLE
 
     protected function createMethodFromFunction(Function_ $node): ?ClassMethod
     {
-        if ($info = $this->getHookAndModuleName($node)) {
-            ['hook' => $hook, 'module' => $implementsModule] = $info;
+        if ($readings = $this->getHookAndModuleName($node)) {
             $procOnly = [
                 'hook_info',
                 'install',
@@ -392,8 +391,10 @@ CODE_SAMPLE
                 'update_dependencies',
                 'update_last_removed',
             ];
-            if (in_array($hook, $procOnly)) {
-                return null;
+            foreach ($readings as $reading) {
+                if (in_array($reading['hook'], $procOnly)) {
+                    return null;
+                }
             }
             // Resolve __FUNCTION__ and unqualify things so TRUE doesn't
             // become \TRUE.
@@ -442,12 +443,14 @@ CODE_SAMPLE
             // Convert the function to a method.
             $method = new ClassMethod($this->getMethodName($node), get_object_vars($node), $node->getAttributes());
             $method->flags = Modifiers::PUBLIC;
-            // Assemble the arguments for the #[Hook] attribute.
-            $arguments = [new Node\Arg(new String_($hook))];
-            if ($implementsModule !== $this->module) {
-                $arguments[] = new Node\Arg(new String_($implementsModule), name: new Node\Identifier('module'));
+            // Emit one #[Hook] attribute per reading.
+            foreach ($readings as ['hook' => $hook, 'module' => $implementsModule]) {
+                $arguments = [new Node\Arg(new String_($hook))];
+                if ($implementsModule !== $this->module) {
+                    $arguments[] = new Node\Arg(new String_($implementsModule), name: new Node\Identifier('module'));
+                }
+                $method->attrGroups[] = new Node\AttributeGroup([new Node\Attribute(new Node\Name('Hook'), $arguments)]);
             }
-            $method->attrGroups[] = new Node\AttributeGroup([new Node\Attribute(new Node\Name('Hook'), $arguments)]);
 
             return $method;
         }
@@ -466,25 +469,35 @@ CODE_SAMPLE
      * the user entity type. The current module name is preferred by the method
      * then the shortest possible module name producing a match is returned.
      *
-     * If the doxygen names the wrong hook, the shortest match can be a module
-     * that does not exist. For example, mymodule_entity_field_access() with
-     * "Implements hook_field_access()" matches the mymodule_entity module, and
-     * mymodule_bar_baz_qux() with "Implements hook_bar_baz_qux()" in the
-     * mymodule_bar module matches the shorter module mymodule. When the matched
-     * module differs from the current module, the function name starts with
-     * the current module name and no such module exists near the current
-     * module, the doxygen is wrong. For a missing module, Drupal's procedural
-     * discovery attributes the function to the current module (11.1+), so the
-     * hook name is taken from the function name instead. A real submodule or
-     * neighbouring module keeps the module from the doxygen, which matches
-     * Drupal 11.2 and earlier.
+     * If the doxygen names a different module than the current one while the
+     * function name starts with the current module name, the function is
+     * ambiguous, and Drupal core reads it differently per version. Take
+     * hcr_a_sub_ping() in hcr_a.module with a real module hcr_a_sub:
+     * - Before 11.1 a runtime function_exists() check finds the function for
+     *   both modules, so with both installed it runs as hcr_a:sub_ping and as
+     *   hcr_a_sub:ping.
+     * - On 11.1 and 11.2 the longest installed module name wins, so it runs
+     *   as hcr_a_sub:ping.
+     * - On 11.3+ (core #3502302) the module that owns the file wins, so it
+     *   runs as hcr_a:sub_ping only, whether or not hcr_a_sub is installed.
+     * Unconverted code keeps the 11.3+ behaviour, so the current module's hook
+     * is always returned. When the module named by the doxygen exists near the
+     * current module (see moduleExistsNearModule()) its hook is returned as
+     * well, which covers the pre-11.3 readings and a module that implements
+     * the hook on behalf of another one. A #[Hook] with a module argument is
+     * silently dropped when that module is not installed, so the extra
+     * attribute is harmless there. When the module does not exist the doxygen
+     * is wrong (for example mymodule_entity_field_access() with "Implements
+     * hook_field_access()" matches a mymodule_entity module) and only the
+     * current module's hook is returned.
      *
      * @param Function_ $node
      *                        A function node
      *
-     * @return array<string, string>
-     *                               If a match was found then an associative array with keys hook and module
-     *                               with corresponding values. Otherwise, the array is empty.
+     * @return list<array{hook: string, module: string}>
+     *                                                   One entry per hook implementation the function stands for, with keys
+     *                                                   hook and module. The current module's reading comes first. The array
+     *                                                   is empty when no match was found.
      */
     protected function getHookAndModuleName(Function_ $node): array
     {
@@ -500,17 +513,22 @@ CODE_SAMPLE
             // And now find the module and the hook.
             foreach ([$this->module, '.+?'] as $module) {
                 if (preg_match("/^(?<module>$module)$hookRegex$/", $functionName, $matches)) {
+                    $reading = ['hook' => $matches['hook'], 'module' => $matches['module']];
                     if ($this->module !== ''
                         && $matches['module'] !== $this->module
-                        && str_starts_with($functionName, $this->module.'_')
-                        && !$this->moduleExistsNearModule($matches['module'])) {
-                        return [
-                            'module' => $this->module,
+                        && str_starts_with($functionName, $this->module.'_')) {
+                        $readings = [[
                             'hook' => substr($functionName, strlen($this->module) + 1),
-                        ];
+                            'module' => $this->module,
+                        ]];
+                        if ($this->moduleExistsNearModule($matches['module'])) {
+                            $readings[] = $reading;
+                        }
+
+                        return $readings;
                     }
 
-                    return $matches;
+                    return [$reading];
                 }
             }
         }
