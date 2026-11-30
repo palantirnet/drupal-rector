@@ -6,7 +6,7 @@ use DrupalRector\Rector\Convert\HookConvertRector;
 use DrupalRector\Rector\Convert\NestedRuleRunner;
 use Rector\Config\RectorConfig;
 
-/**
+/*
  * Converts procedural hook implementations into OOP hook classes, in the SAME
  * run as the other rules.
  *
