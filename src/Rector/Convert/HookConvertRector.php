@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DrupalRector\Rector\Convert;
 
 use Composer\InstalledVersions;
+use DrupalRector\Services\DrupalRectorSettings;
 use PhpParser\Comment\Doc;
 use PhpParser\Modifiers;
 use PhpParser\Node;
@@ -43,6 +44,13 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
     protected string $moduleDir = '';
 
     /**
+     * Cache for moduleExistsNearModule(), keyed by module directory and module.
+     *
+     * @var array<string, bool>
+     */
+    private array $moduleExistsCache = [];
+
+    /**
      * Whether any converted method needed StringTranslationTrait.
      *
      * Set when a t() call is rewritten to $this->t(); consumed when the hook
@@ -56,6 +64,22 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
      * For example \Drupal::service(UserHooks::CLASS)
      */
     protected Node\Expr\StaticCall $drupalServiceCall;
+
+    /**
+     * Whether the file being converted gets a #[LegacyHook] wrapper.
+     *
+     * Decided per file in initializeHookClass(). The wrapper and the
+     * <module>.services.yml entry it relies on are one unit, so both follow
+     * this flag.
+     */
+    protected bool $useLegacyWrapper = false;
+
+    /**
+     * Whether the file being processed is left untouched.
+     *
+     * Decided per file in initializeHookClass().
+     */
+    protected bool $skipFile = false;
 
     private string $drupalCorePath = "\0";
 
@@ -78,7 +102,7 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
      */
     private bool $nested = false;
 
-    public function __construct(BetterStandardPrinter $printer)
+    public function __construct(BetterStandardPrinter $printer, private readonly DrupalRectorSettings $drupalRectorSettings)
     {
         $this->isDryRun = in_array('--'.Option::DRY_RUN, $_SERVER['argv'] ?? []) || in_array('-'.Option::DRY_RUN_SHORT, $_SERVER['argv'] ?? []);
         $this->printer = $printer;
@@ -168,6 +192,9 @@ CODE_SAMPLE
         if ($filePath !== $this->inputFilename) {
             $this->initializeHookClass();
         }
+        if ($this->skipFile) {
+            return null;
+        }
         if ($node instanceof Use_) {
             // Rector re-runs rules on a file while it keeps changing (2.8+), so
             // with importNames() a later pass also sees the imports added for
@@ -225,7 +252,7 @@ CODE_SAMPLE
                     $remove_node = NodeTraverser::REMOVE_NODE;
                 }
 
-                return str_starts_with($filePath, $this->drupalCorePath) ? $remove_node : $this->getLegacyHookFunction($node);
+                return $this->useLegacyWrapper ? $this->getLegacyHookFunction($node) : $remove_node;
             }
         }
 
@@ -252,6 +279,8 @@ CODE_SAMPLE
         $this->__destruct();
         $this->moduleDir = $this->getFile()->getFilePath();
         $this->inputFilename = $this->moduleDir;
+        $this->useLegacyWrapper = false;
+        $this->skipFile = false;
         // Find the relevant info.yml: it's either in the current directory or
         // one of the parents.
         while (($this->moduleDir = dirname($this->moduleDir)) && !($info = glob("$this->moduleDir/*.info.yml"))) {
@@ -259,6 +288,7 @@ CODE_SAMPLE
         if (!empty($info)) {
             $infoFile = reset($info);
             $this->module = basename($infoFile, '.info.yml');
+            $this->decideConversion($this->getFile()->getFilePath(), $infoFile);
             $filename = pathinfo($this->getFile()->getFilePath(), \PATHINFO_FILENAME);
             $hookClassName = ucfirst(CaseStringHelper::camelCase(str_replace('.', '_', $filename).'_hooks'));
             $counter = '';
@@ -278,6 +308,48 @@ CODE_SAMPLE
         }
     }
 
+    /**
+     * Decides, for the current file only, how it is converted.
+     *
+     * - Files in drupal/core: converted, procedural function removed.
+     * - Modules: the #[LegacyHook] wrapper and the services.yml entry are only
+     *   needed to keep running on Drupal < 11.1, so they are only emitted with
+     *   backwards compatibility enabled and a minimum supported core below
+     *   11.1.0.
+     * - Themes never get a wrapper (themes cannot register services). Removing
+     *   the procedural hook breaks the theme on Drupal < 11.3, so with backwards
+     *   compatibility enabled and a minimum below 11.3.0 the file is skipped.
+     */
+    private function decideConversion(string $filePath, string $infoFile): void
+    {
+        if (str_starts_with($filePath, $this->drupalCorePath)) {
+            return;
+        }
+        $backwardCompatible = $this->drupalRectorSettings->isBackwardCompatibilityEnabled();
+        $minimum = $this->drupalRectorSettings->getMinimumCoreVersionSupported();
+        if ($this->isTheme($filePath, $infoFile)) {
+            $this->skipFile = $backwardCompatible && version_compare($minimum, '11.3.0', '<');
+
+            return;
+        }
+        $this->useLegacyWrapper = $backwardCompatible && version_compare($minimum, '11.1.0', '<');
+    }
+
+    /**
+     * Whether the file belongs to a theme.
+     *
+     * Looks at the extension info.yml (which also covers .inc files included by
+     * a theme) and treats a .theme file as a theme regardless.
+     */
+    private function isTheme(string $filePath, string $infoFile): bool
+    {
+        if (pathinfo($filePath, \PATHINFO_EXTENSION) === 'theme') {
+            return true;
+        }
+
+        return preg_match('/^type:\s*[\'"]?theme[\'"]?\s*(#.*)?$/m', (string) @file_get_contents($infoFile)) === 1;
+    }
+
     public function __destruct()
     {
         if ($this->module && $this->hookClass->stmts) {
@@ -289,9 +361,11 @@ CODE_SAMPLE
                 @mkdir("$this->moduleDir/src");
                 @mkdir("$this->moduleDir/src/Hook");
 
-                file_put_contents("$this->moduleDir/src/Hook/$className.php", $this->printer->prettyPrintFile($hookClassStmts));
-                if (!str_starts_with($this->moduleDir, $this->drupalCorePath)) {
-                    static::writeServicesYml("$this->moduleDir/$this->module.services.yml", "$namespace\\$className");
+                $this->writeFile("$this->moduleDir/src/Hook/$className.php", $this->printer->prettyPrintFile($hookClassStmts));
+                // The services.yml entry belongs to the LegacyHook wrapper, so
+                // it follows the same per-file decision.
+                if ($this->useLegacyWrapper) {
+                    $this->writeServicesYml("$this->moduleDir/$this->module.services.yml", "$namespace\\$className");
                 }
             }
         }
@@ -440,6 +514,19 @@ CODE_SAMPLE
      * the user entity type. The current module name is preferred by the method
      * then the shortest possible module name producing a match is returned.
      *
+     * If the doxygen names the wrong hook, the shortest match can be a module
+     * that does not exist. For example, mymodule_entity_field_access() with
+     * "Implements hook_field_access()" matches the mymodule_entity module, and
+     * mymodule_bar_baz_qux() with "Implements hook_bar_baz_qux()" in the
+     * mymodule_bar module matches the shorter module mymodule. When the matched
+     * module differs from the current module, the function name starts with
+     * the current module name and no such module exists near the current
+     * module, the doxygen is wrong. For a missing module, Drupal's procedural
+     * discovery attributes the function to the current module (11.1+), so the
+     * hook name is taken from the function name instead. A real submodule or
+     * neighbouring module keeps the module from the doxygen, which matches
+     * Drupal 11.2 and earlier.
+     *
      * @param Function_ $node
      *                        A function node
      *
@@ -461,12 +548,74 @@ CODE_SAMPLE
             // And now find the module and the hook.
             foreach ([$this->module, '.+?'] as $module) {
                 if (preg_match("/^(?<module>$module)$hookRegex$/", $functionName, $matches)) {
+                    if ($this->module !== ''
+                        && $matches['module'] !== $this->module
+                        && str_starts_with($functionName, $this->module.'_')
+                        && !$this->moduleExistsNearModule($matches['module'])) {
+                        return [
+                            'module' => $this->module,
+                            'hook' => substr($functionName, strlen($this->module) + 1),
+                        ];
+                    }
+
                     return $matches;
                 }
             }
         }
 
         return [];
+    }
+
+    /**
+     * Checks whether a module with the given name exists near the current module.
+     *
+     * "Near" means inside the current module's directory (submodules) or next
+     * to it, in the parent directory (a separately shipped module, for example
+     * in modules/contrib or in the same project).
+     *
+     * @param string $module
+     *                       The module name to look for
+     *
+     * @return bool
+     *              TRUE if a $module.info.yml file exists in or next to the current module's directory
+     */
+    protected function moduleExistsNearModule(string $module): bool
+    {
+        $key = "$this->moduleDir\0$module";
+        if (isset($this->moduleExistsCache[$key])) {
+            return $this->moduleExistsCache[$key];
+        }
+
+        return $this->moduleExistsCache[$key] = $this->findModuleInfoFile($module);
+    }
+
+    private function findModuleInfoFile(string $module): bool
+    {
+        if ($this->moduleDir === '' || !is_dir($this->moduleDir)) {
+            return false;
+        }
+        if (is_file(dirname($this->moduleDir)."/$module/$module.info.yml")) {
+            return true;
+        }
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveCallbackFilterIterator(
+                    new \RecursiveDirectoryIterator($this->moduleDir, \FilesystemIterator::SKIP_DOTS),
+                    static fn (\SplFileInfo $file): bool => !in_array($file->getFilename(), ['.git', 'node_modules', 'vendor'], true),
+                ),
+                \RecursiveIteratorIterator::LEAVES_ONLY,
+                \RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+            foreach ($iterator as $file) {
+                if ($file->getFilename() === "$module.info.yml") {
+                    return true;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // An unreadable directory: treat the module as not found.
+        }
+
+        return false;
     }
 
     /**
@@ -497,7 +646,12 @@ CODE_SAMPLE
         return $node;
     }
 
-    protected static function writeServicesYml(string $fileName, string $fullyClassifiedClassName): void
+    protected function writeFile(string $fileName, string $contents): void
+    {
+        file_put_contents($fileName, $contents);
+    }
+
+    protected function writeServicesYml(string $fileName, string $fullyClassifiedClassName): void
     {
         $services = is_file($fileName) ? file_get_contents($fileName) : '';
         $id = "\n  $fullyClassifiedClassName:\n";
@@ -506,7 +660,7 @@ CODE_SAMPLE
                 $services .= "\nservices:";
             }
             $services .= "$id    class: $fullyClassifiedClassName\n    autowire: true\n";
-            file_put_contents($fileName, $services);
+            $this->writeFile($fileName, $services);
         }
     }
 

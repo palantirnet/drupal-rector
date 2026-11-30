@@ -14,11 +14,23 @@ release-by-release.
 
 ### Added
 
-- **Agent skill for running Rector (`skills/rector/SKILL.md`)** — tells a coding agent how to run Rector on a PHP or Drupal project from an isolated install in `.cache/agent-rector`, without touching the project's `composer.json`. It covers the recommended Drupal config (`DrupalSetList::COMPOSER_BASED` for sites, the major sets with BC wrapping for contrib), a mandatory dry-run, cleanup and QA, and writing idempotent custom rules. By mxr576 ([#439](https://github.com/palantirnet/drupal-rector/issues/439), [#440](https://github.com/palantirnet/drupal-rector/pull/440))
 - `HookConvertRector` can now run in the same Rector run as the deprecation rules. Load `DrupalSetList::HOOK_CONVERT` next to your set, and deprecated calls inside a hook body are fixed before the body is moved into the hook class. Before, that needed a second run, because Rector visits a function before its body and the generated hook class is never processed. A plain `rule(HookConvertRector::class)` and the two-pass setup keep working. The hook class keeps fully-qualified names.
+
+### Changed
+
+- `HookConvertRector` now decides per file, from `DrupalRectorSettings`, whether to leave a `#[LegacyHook]` wrapper and write a `services.yml` entry. Modules keep both by default; with backwards compatibility disabled or a minimum supported core of 11.1.0 or higher the procedural function is removed instead. Themes never get a wrapper, and are skipped (left untouched) while backwards compatibility is on and the minimum supported core is below 11.3.0, converted otherwise. ([#436](https://github.com/palantirnet/drupal-rector/pull/436))
+
+## [1.2.1] — 2026-11-29
+
+### Added
+
+- **Agent skill for running Rector (`skills/rector/SKILL.md`)** — tells a coding agent how to run Rector on a PHP or Drupal project from an isolated install in `.cache/agent-rector`, without touching the project's `composer.json`. It covers the recommended Drupal config (`DrupalSetList::COMPOSER_BASED` for sites, the major sets with BC wrapping for contrib), a mandatory dry-run, cleanup and QA, and writing idempotent custom rules. By mxr576 ([#439](https://github.com/palantirnet/drupal-rector/issues/439), [#440](https://github.com/palantirnet/drupal-rector/pull/440), [#472](https://github.com/palantirnet/drupal-rector/pull/472))
 
 ### Fixed
 
+- `AnnotationToAttributeRector` now passes the context of an `@Translation` annotation without arguments as `TranslatableMarkup`'s third parameter (options). It put `['context' => …]` in the second parameter, the placeholder arguments, so the translation context was silently dropped. By kristiaan-tag1 ([#3600969](https://www.drupal.org/i/3600969), [#447](https://github.com/palantirnet/drupal-rector/pull/447))
+
+- `HookConvertRector` no longer converts a function to a hook for a module that doesn't exist when its "Implements hook_…()" docblock names the wrong hook. For example, `yoast_seo_entity_field_access()` with "Implements hook_field_access()" became `#[Hook('field_access', module: 'yoast_seo_entity')]`, so on Drupal 11.1 and newer the access check no longer ran. When the docblock leads to a module that doesn't exist in or next to the current module, and the function name starts with the current module's name, the hook name now comes from the function name. ([#3600970](https://www.drupal.org/i/3600970))
 - `ReplacePdoFetchConstantsRector` now wraps only the fetch mode argument in `DeprecationHelper::backwardsCompatibleCall()`, not the whole call. Wrapping the call duplicated multi-line query chains and put `\PDO::FETCH_*` on a different line than `FetchAs::*`, which Upgrade Status' fetch mode scan still reported. The rule also handles `?->` calls, and receivers whose type PHPStan can't resolve (`extend()` chains, untyped properties, assignments in conditions) when the method is `fetch`, `fetchAll`, `fetchAllAssoc` or `setFetchMode`. Files with `new PDO`, native `\PDOStatement` receivers and `getClientStatement()`/`getClientConnection()` chains stay untouched, as does `FETCH_GROUP`.
 - Remove `ReplaceSessionWritesWithRequestSessionRector` from the Drupal 11.2 and composer-based sets. It converted `$_SESSION['k'] = v` to `->set('k', v)` but left reads, `isset` and `unset` of the same key on `$_SESSION`, so one value ended up split over two places. The class stays and can still be registered by hand. ([#464](https://github.com/palantirnet/drupal-rector/issues/464))
 - Skip Rector's Symfony `EventSubscriberToAttributeRector` when a Drupal set is loaded. `withComposerBased(symfony: true)` turns it on because Drupal core depends on Symfony, but Drupal only registers event subscribers that implement `EventSubscriberInterface`, so the `#[AsEventListener]` rewrite broke the container rebuild. ([#446](https://github.com/palantirnet/drupal-rector/issues/446))
