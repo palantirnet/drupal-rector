@@ -22,6 +22,7 @@ release-by-release.
 
 ### Fixed
 
+- `HookConvertRector` no longer crashes on Rector 2.9.3 and newer. Its constructor read `Option::DRY_RUN_SHORT`, which Rector 2.9.3 removed, so every run that loaded the rule stopped with an undefined constant error ([#479](https://github.com/palantirnet/drupal-rector/issues/479), [#480](https://github.com/palantirnet/drupal-rector/pull/480)). It also treats `-n` as a dry run again, so `rector process -n` no longer writes hook class files or `services.yml` entries.
 - Rules no longer wrap code that is already inside the `deprecatedCallable` of a hand-written `DeprecationHelper::backwardsCompatibleCall()` a second time when PHPStan loses the call context, for example on the left side of `??`, in a ternary branch after `isset()`, or in a closure with `use`. The base rector now also tags the nodes of every `deprecatedCallable` argument from the syntax tree. ([#476](https://github.com/palantirnet/drupal-rector/issues/476))
 - `HookConvertRector` no longer leaves a short class name without a `use` in the generated hook class when it runs in the same run as the other rules (`DrupalSetList::HOOK_CONVERT`) with `importNames()`. A hook with a fully-qualified parameter type, such as `\Drupal\Core\Form\FormStateInterface $form_state`, got `FormStateInterface` in the hook class method, which resolved to a class in the hook namespace and broke the hook. The hook class now keeps the fully-qualified name.
 
