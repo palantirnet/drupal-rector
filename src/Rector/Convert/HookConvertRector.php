@@ -51,6 +51,13 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
     private array $moduleExistsCache = [];
 
     /**
+     * Cache for isCalledByName(): the called names per module directory.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $calledNamesCache = [];
+
+    /**
      * Whether any converted method needed StringTranslationTrait.
      *
      * Set when a t() call is rewritten to $this->t(); consumed when the hook
@@ -267,11 +274,82 @@ CODE_SAMPLE
                     $remove_node = NodeTraverser::REMOVE_NODE;
                 }
 
-                return $this->useLegacyWrapper ? $this->getLegacyHookFunction($node) : $remove_node;
+                // A function that other code still calls by name must stay, even
+                // when the module no longer needs the wrapper for old cores.
+                return $this->useLegacyWrapper || $this->isCalledByName($node->name->toString()) ? $this->getLegacyHookFunction($node) : $remove_node;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether code in the module directory calls the function by name.
+     *
+     * Looks for direct calls and for the name as a string (a callable such as
+     * '#submit' => ['name'] or call_user_func('name')). The declaration itself
+     * does not count. When in doubt this errs on keeping the function.
+     */
+    protected function isCalledByName(string $functionName): bool
+    {
+        if (!isset($this->calledNamesCache[$this->moduleDir])) {
+            $this->calledNamesCache[$this->moduleDir] = $this->collectCalledNames($this->moduleDir);
+        }
+
+        return isset($this->calledNamesCache[$this->moduleDir][strtolower($functionName)]);
+    }
+
+    /**
+     * Collects the (lowercased) names called, or used as strings, in a directory.
+     *
+     * @return array<string, true>
+     */
+    private function collectCalledNames(string $dir): array
+    {
+        $names = [];
+        if ($dir === '' || !is_dir($dir)) {
+            return $names;
+        }
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveCallbackFilterIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                    static fn (\SplFileInfo $file): bool => !in_array($file->getFilename(), ['.git', 'node_modules', 'vendor'], true),
+                ),
+                \RecursiveIteratorIterator::LEAVES_ONLY,
+                \RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+            foreach ($iterator as $file) {
+                if (!in_array($file->getExtension(), ['php', 'module', 'inc', 'install', 'theme', 'profile', 'test'], true) || $file->getSize() > 2_000_000) {
+                    continue;
+                }
+                $code = @file_get_contents($file->getPathname());
+                if ($code === false) {
+                    continue;
+                }
+                $previous = null;
+                $tokens = array_values(array_filter(
+                    token_get_all($code),
+                    static fn ($token): bool => !is_array($token) || !in_array($token[0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true),
+                ));
+                foreach ($tokens as $i => $token) {
+                    if (is_array($token) && $token[0] === \T_CONSTANT_ENCAPSED_STRING) {
+                        $names[strtolower(trim($token[1], '\'"'))] = true;
+                    } elseif (is_array($token) && in_array($token[0], [\T_STRING, \T_NAME_QUALIFIED, \T_NAME_FULLY_QUALIFIED], true) && ($tokens[$i + 1] ?? null) === '(') {
+                        $isDeclaration = is_array($previous) && in_array($previous[0], [\T_FUNCTION, \T_OBJECT_OPERATOR, \T_NULLSAFE_OBJECT_OPERATOR, \T_DOUBLE_COLON, \T_NEW], true);
+                        $isByRefDeclaration = $previous === '&' && is_array($tokens[$i - 2] ?? null) && $tokens[$i - 2][0] === \T_FUNCTION;
+                        if (!$isDeclaration && !$isByRefDeclaration) {
+                            $names[strtolower(ltrim(strrchr('\\'.$token[1], '\\'), '\\'))] = true;
+                        }
+                    }
+                    $previous = $token;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // An unreadable directory: use what has been found.
+        }
+
+        return $names;
     }
 
     /**
