@@ -222,9 +222,13 @@ CODE_SAMPLE
             // with importNames() a later pass also sees the imports added for
             // the LegacyHook wrappers. Those belong to the procedural file; in
             // the hook class the self-import is a fatal "name already in use".
+            $hookClassName = $this->module !== '' && isset($this->hookClass->name) ? $this->hookClass->name->toString() : null;
             $uses = array_values(array_filter(
                 $node->uses,
-                fn ($use): bool => !in_array($use->name->toString(), $this->wrapperImports(), true),
+                // An import named like the hook class would clash with it,
+                // whatever it points to.
+                fn ($use): bool => !in_array($use->name->toString(), $this->wrapperImports(), true)
+                    && ($hookClassName === null || strcasecmp($use->getAlias()->toString(), $hookClassName) !== 0),
             ));
             if ($uses !== []) {
                 // For some unknown reason some Use_ statements are passed twice
@@ -421,7 +425,7 @@ CODE_SAMPLE
                 $candidate = "$hookClassName$counter";
                 $hookClassFilename = "$this->moduleDir/src/Hook/$candidate.php";
                 $counter = $counter ? $counter + 1 : 1;
-            } while (file_exists($hookClassFilename));
+            } while (file_exists($hookClassFilename) || $this->hookClassFileExistsIgnoringCase("$this->moduleDir/src/Hook", $candidate));
             $namespace = implode('\\', ['Drupal', $this->module, 'Hook']);
             $this->hookClass = new Class_(new Node\Identifier($candidate));
             // Using $this->nodeFactory->createStaticCall() results in
@@ -431,6 +435,23 @@ CODE_SAMPLE
             $this->useStmts = [];
             $this->needsTranslationTrait = false;
         }
+    }
+
+    /**
+     * Whether src/Hook has a file for the class, ignoring case.
+     *
+     * file_exists() is case sensitive on Linux, but class names are not, and a
+     * checkout on a case insensitive file system sees both files as one.
+     */
+    private function hookClassFileExistsIgnoringCase(string $hookDir, string $className): bool
+    {
+        foreach (is_dir($hookDir) ? (scandir($hookDir) ?: []) : [] as $file) {
+            if (strcasecmp($file, "$className.php") === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
