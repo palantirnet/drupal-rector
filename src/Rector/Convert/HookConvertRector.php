@@ -606,16 +606,60 @@ CODE_SAMPLE
                  */
                 public bool $usedTranslation = false;
 
+                /**
+                 * The closures around the current node, innermost last.
+                 *
+                 * @var array<Node\Expr\Closure|Node\Expr\ArrowFunction>
+                 */
+                private array $closures = [];
+
+                /**
+                 * How deep the current node is inside a nested class or function.
+                 *
+                 * $this does not refer to the hook class there.
+                 */
+                private int $foreignScopeDepth = 0;
+
+                private bool $rootSeen = false;
+
                 public function __construct(protected String_ $functionName)
                 {
                 }
 
+                public function enterNode(Node $node)
+                {
+                    if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction) {
+                        $this->closures[] = $node;
+                    } elseif ($node instanceof Class_ || $node instanceof Function_) {
+                        // The first function is the hook function itself.
+                        if ($node instanceof Function_ && !$this->rootSeen) {
+                            $this->rootSeen = true;
+                        } else {
+                            ++$this->foreignScopeDepth;
+                        }
+                    }
+
+                    return null;
+                }
+
                 public function leaveNode(Node $node)
                 {
+                    if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction) {
+                        array_pop($this->closures);
+                    } elseif (($node instanceof Class_ || $node instanceof Function_) && $this->foreignScopeDepth > 0) {
+                        --$this->foreignScopeDepth;
+                    }
                     // Rewrite the global t() to $this->t() so the method uses
-                    // StringTranslationTrait. Matches both t() and \t().
-                    if ($node instanceof Node\Expr\FuncCall && $node->name instanceof Node\Name && $node->name->toString() === 't') {
+                    // StringTranslationTrait. Matches both t() and \t(). Not
+                    // inside a nested class or function, where $this is another
+                    // object (or undefined).
+                    if ($this->foreignScopeDepth === 0 && $node instanceof Node\Expr\FuncCall && $node->name instanceof Node\Name && $node->name->toString() === 't') {
                         $this->usedTranslation = true;
+                        // A static closure has no $this, so make the closures
+                        // around the call non-static.
+                        foreach ($this->closures as $closure) {
+                            $closure->static = false;
+                        }
 
                         return new Node\Expr\MethodCall(new Node\Expr\Variable('this'), new Node\Identifier('t'), $node->args);
                     }
