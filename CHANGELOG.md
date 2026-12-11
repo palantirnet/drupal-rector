@@ -20,6 +20,7 @@ release-by-release.
 - `HookConvertRector` no longer converts functions that already delegate to a hook class: functions with a `LegacyHook` attribute (even when the import is missing) and functions whose body is only a call on `\Drupal::service(X::class)` or `\Drupal::classResolver(X::class)`.
 - `HookConvertRector` no longer generates a hook class whose name differs only in case from an existing file in `src/Hook`, or that clashes with an imported class of the same name.
 - `HookConvertRector` no longer produces `static` closures that use `$this` after rewriting `t()`, leaves `t()` alone inside nested classes and functions, and no longer imports `StringTranslationTrait` twice.
+- `AddSymfonyConstraintValidatorTypeDeclarationsRector` no longer produces a fatal "A void method must not return a value". `return NULL;` in `validate()` and `initialize()` becomes `return;`, and a method that returns any other value is left without `: void` so it can be fixed by hand.
 - The Drupal sets no longer make Rector report "These skipped rules are never registered". The incompatible Symfony and PHPUnit rules they skip are now also registered, so the warning is gone, and `rector validate-config` no longer fails on them, when your config doesn't load the sets those rules belong to. The rules still never run. If you added one of them to `withRules()` to silence the warning, remove it.
 
 ## [1.3.0] — 2026-12-11

@@ -5,9 +5,18 @@ declare(strict_types=1);
 namespace DrupalRector\Drupal12\Rector\Deprecation;
 
 use PhpParser\Node;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Function_;
+use PhpParser\Node\Stmt\Return_;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor;
+use PhpParser\NodeVisitorAbstract;
 use PHPStan\Type\ObjectType;
 use Rector\Rector\AbstractRector;
 use Rector\VersionBonding\Contract\ComposerPackageConstraintInterface;
@@ -117,9 +126,70 @@ CODE_AFTER
             return false;
         }
 
+        // `: void` makes every value-returning `return` a compile-time fatal.
+        // `return null;` is rewritten to `return;`; any other returned value is
+        // left for manual work, so the method is not typed in that case.
+        $nullReturns = [];
+        $hasValueReturn = false;
+        foreach ($this->findOwnReturns($method) as $return) {
+            if ($return->expr === null) {
+                continue;
+            }
+            if ($return->expr instanceof ConstFetch && $return->expr->name->toLowerString() === 'null') {
+                $nullReturns[] = $return;
+                continue;
+            }
+            $hasValueReturn = true;
+        }
+
+        if ($hasValueReturn) {
+            return false;
+        }
+
+        foreach ($nullReturns as $return) {
+            $return->expr = null;
+        }
+
         $method->returnType = new Identifier('void');
 
         return true;
+    }
+
+    /**
+     * Collects the return statements belonging to the method itself, skipping
+     * closures, arrow functions, nested functions and anonymous classes.
+     *
+     * @return Return_[]
+     */
+    private function findOwnReturns(ClassMethod $method): array
+    {
+        $returns = [];
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor(new class($returns) extends NodeVisitorAbstract {
+            /** @var Return_[] */
+            private array $returns;
+
+            /** @param Return_[] $returns */
+            public function __construct(array &$returns)
+            {
+                $this->returns = &$returns;
+            }
+
+            public function enterNode(Node $node): ?int
+            {
+                if ($node instanceof Closure || $node instanceof ArrowFunction || $node instanceof Function_ || $node instanceof ClassLike) {
+                    return NodeVisitor::DONT_TRAVERSE_CHILDREN;
+                }
+                if ($node instanceof Return_) {
+                    $this->returns[] = $node;
+                }
+
+                return null;
+            }
+        });
+        $traverser->traverse($method->stmts ?? []);
+
+        return $returns;
     }
 
     private function addMixedFirstParam(ClassMethod $method): bool
