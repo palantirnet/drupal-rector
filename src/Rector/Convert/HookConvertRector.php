@@ -238,13 +238,8 @@ CODE_SAMPLE
             if ($node->name->toString() === 'system_theme') {
                 return null;
             }
-            // Skip already converted hooks marked with the LegacyHook attribute.
-            foreach ($node->attrGroups as $attrGroup) {
-                foreach ($attrGroup->attrs as $attribute) {
-                    if ($this->getName($attribute->name) == 'Drupal\\Core\\Hook\\Attribute\\LegacyHook') {
-                        return null;
-                    }
-                }
+            if ($this->isAlreadyConverted($node)) {
+                return null;
             }
 
             if ($this->module && $this->nestedRuleRunner && $this->willBeConverted($node)) {
@@ -281,6 +276,43 @@ CODE_SAMPLE
         }
 
         return null;
+    }
+
+    /**
+     * Whether the function already delegates to a hook class.
+     *
+     * That is the case when it carries a LegacyHook attribute, compared by its
+     * short name because modules sometimes forget the import and the attribute
+     * then resolves to a plain "LegacyHook", or when its whole body is a call on
+     * \Drupal::service(X::class) or \Drupal::classResolver(X::class). The target
+     * class is not ours, so such a function is left alone.
+     */
+    protected function isAlreadyConverted(Function_ $node): bool
+    {
+        foreach ($node->attrGroups as $attrGroup) {
+            foreach ($attrGroup->attrs as $attribute) {
+                if ($attribute->name->getLast() === 'LegacyHook') {
+                    return true;
+                }
+            }
+        }
+        if (count($node->stmts) !== 1) {
+            return false;
+        }
+        $stmt = $node->stmts[0];
+        $expr = $stmt instanceof Node\Stmt\Expression || $stmt instanceof Node\Stmt\Return_ ? $stmt->expr : null;
+        if (!$expr instanceof Node\Expr\MethodCall || !$expr->var instanceof Node\Expr\StaticCall) {
+            return false;
+        }
+        $call = $expr->var;
+
+        return $call->class instanceof Node\Name
+            && $call->class->toString() === 'Drupal'
+            && $call->name instanceof Node\Identifier
+            && in_array($call->name->toString(), ['service', 'classResolver'], true)
+            && isset($call->args[0])
+            && $call->args[0] instanceof Node\Arg
+            && $call->args[0]->value instanceof Node\Expr\ClassConstFetch;
     }
 
     /**
