@@ -35,6 +35,6 @@ function hookconvertrector_cron()
 #[\Drupal\Core\Hook\Attribute\LegacyHook]
 function hookconvertrector_cron()
 {
-    return \Drupal::service(\Drupal\hookconvertrector\Hook\TranslationStaticClosureHooks::class)->cron();
+    \Drupal::service(\Drupal\hookconvertrector\Hook\TranslationStaticClosureHooks::class)->cron();
 }
 ?>

@@ -29,6 +29,8 @@ class HookConvertRectorAlreadyConvertedTest extends AbstractDrupalRectorTestCase
         $this->assertSame(['AlreadyconvertedHooks.php', 'alreadyconverted.services.yml'], array_keys($written));
         $hookClass = $written['AlreadyconvertedHooks.php'];
         $this->assertStringContainsString("#[Hook('user_cancel')]", $hookClass);
+        // A call on an ordinary service is a real hook that still needs converting.
+        $this->assertStringContainsString("#[Hook('entity_delete')]", $hookClass);
         foreach (['cron', 'entity_insert', 'entity_update'] as $hook) {
             $this->assertStringNotContainsString("#[Hook('$hook')]", $hookClass);
         }

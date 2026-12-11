@@ -1,6 +1,7 @@
 <?php
 
 use Drupal\alreadyconverted\Hooks\ExistingHooks;
+use Drupal\alreadyconverted\MyCronRunner;
 
 /**
  * Implements hook_cron().
@@ -22,6 +23,13 @@ function alreadyconverted_entity_insert($entity): void {
  */
 function alreadyconverted_entity_update($entity) {
   return \Drupal::service(\Drupal\alreadyconverted\Hooks\ExistingHooks::class)->entityUpdate($entity);
+}
+
+/**
+ * Implements hook_entity_delete().
+ */
+function alreadyconverted_entity_delete($entity) {
+  \Drupal::service(MyCronRunner::class)->run($entity);
 }
 
 /**
@@ -34,6 +42,7 @@ function alreadyconverted_user_cancel($edit, $account, $method) {
 <?php
 
 use Drupal\alreadyconverted\Hooks\ExistingHooks;
+use Drupal\alreadyconverted\MyCronRunner;
 
 /**
  * Implements hook_cron().
@@ -55,6 +64,14 @@ function alreadyconverted_entity_insert($entity): void {
  */
 function alreadyconverted_entity_update($entity) {
   return \Drupal::service(\Drupal\alreadyconverted\Hooks\ExistingHooks::class)->entityUpdate($entity);
+}
+
+/**
+ * Implements hook_entity_delete().
+ */
+#[\Drupal\Core\Hook\Attribute\LegacyHook]
+function alreadyconverted_entity_delete($entity) {
+  \Drupal::service(\Drupal\alreadyconverted\Hook\AlreadyconvertedHooks::class)->entityDelete($entity);
 }
 
 /**

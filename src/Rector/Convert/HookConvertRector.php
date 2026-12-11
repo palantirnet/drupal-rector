@@ -316,7 +316,31 @@ CODE_SAMPLE
             && in_array($call->name->toString(), ['service', 'classResolver'], true)
             && isset($call->args[0])
             && $call->args[0] instanceof Node\Arg
-            && $call->args[0]->value instanceof Node\Expr\ClassConstFetch;
+            && $call->args[0]->value instanceof Node\Expr\ClassConstFetch
+            && $this->looksLikeHookClass($call->args[0]->value->class);
+    }
+
+    /**
+     * Whether the class looks like a hook class.
+     *
+     * Its resolved name has a Hook or Hooks namespace segment, or its short name
+     * ends in Hooks. A plain service (a cron runner, say) does not count.
+     */
+    private function looksLikeHookClass(Node $class): bool
+    {
+        $name = $this->getName($class);
+        if ($name === null) {
+            return false;
+        }
+        $segments = explode('\\', ltrim($name, '\\'));
+        $short = array_pop($segments);
+        foreach ($segments as $segment) {
+            if (in_array(strtolower($segment), ['hook', 'hooks'], true)) {
+                return true;
+            }
+        }
+
+        return str_ends_with(strtolower($short), 'hooks');
     }
 
     /**
@@ -857,12 +881,45 @@ CODE_SAMPLE
     {
         $methodCall = new Node\Expr\MethodCall($this->drupalServiceCall, $this->getMethodName($node), self::convertParamsToArgs($node));
         $isVoid = $node->returnType instanceof Node\Identifier && $node->returnType->toString() === 'void';
-        $hasReturn = !$isVoid && (new NodeFinder())->findFirst([$node], static fn (Node $n) => $n instanceof Node\Stmt\Return_ && $n->expr !== null);
+        $hasReturn = !$isVoid && self::hasOwnReturnValue($node->stmts);
         $node->stmts = [$hasReturn ? new Node\Stmt\Return_($methodCall) : new Node\Stmt\Expression($methodCall)];
         // Mark this function as a legacy hook.
         $node->attrGroups[] = new Node\AttributeGroup([new Node\Attribute(new FullyQualified('Drupal\Core\Hook\Attribute\LegacyHook'))]);
 
         return $node;
+    }
+
+    /**
+     * Whether the statements contain a `return <expr>` of their own function.
+     *
+     * Does not descend into closures, arrow functions, nested functions or
+     * classes, whose returns belong to something else.
+     *
+     * @param array<mixed> $nodes
+     */
+    private static function hasOwnReturnValue(array $nodes): bool
+    {
+        foreach ($nodes as $child) {
+            if (is_array($child)) {
+                if (self::hasOwnReturnValue($child)) {
+                    return true;
+                }
+            } elseif ($child instanceof Node) {
+                if ($child instanceof Node\Stmt\Return_ && $child->expr !== null) {
+                    return true;
+                }
+                if ($child instanceof Node\FunctionLike || $child instanceof Node\Stmt\ClassLike) {
+                    continue;
+                }
+                foreach ($child->getSubNodeNames() as $name) {
+                    if (self::hasOwnReturnValue([$child->$name])) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     protected function writeFile(string $fileName, string $contents): void
