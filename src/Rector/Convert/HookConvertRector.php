@@ -104,7 +104,7 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
 
     public function __construct(BetterStandardPrinter $printer, private readonly DrupalRectorSettings $drupalRectorSettings)
     {
-        $this->isDryRun = in_array('--'.Option::DRY_RUN, $_SERVER['argv'] ?? []) || in_array('-'.Option::DRY_RUN_SHORT, $_SERVER['argv'] ?? []);
+        $this->isDryRun = in_array('--'.Option::DRY_RUN, $_SERVER['argv'] ?? []);
         $this->printer = $printer;
 
         try {

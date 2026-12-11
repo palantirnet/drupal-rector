@@ -182,7 +182,7 @@ CODE_AFTER
                 ]),
                 new String_('classes')
             );
-        } elseif ($uiDialogItem !== null && $concatenatedString !== null) {
+        } elseif ($uiDialogItem !== null) {
             // Branch B: `classes['ui-dialog']` already present — concatenate.
             $uiDialogItem->value = new String_($concatenatedString);
         } elseif ($classesInnerArray !== null) {
