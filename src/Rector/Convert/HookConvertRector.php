@@ -677,15 +677,93 @@ CODE_SAMPLE
 
     protected function writeServicesYml(string $fileName, string $fullyClassifiedClassName): void
     {
-        $services = is_file($fileName) ? file_get_contents($fileName) : '';
-        $id = "\n  $fullyClassifiedClassName:\n";
-        if (!str_contains($services, $id)) {
-            if (!str_contains($services, 'services:')) {
-                $services .= "\nservices:";
-            }
-            $services .= "$id    class: $fullyClassifiedClassName\n    autowire: true\n";
-            $this->writeFile($fileName, $services);
+        $services = is_file($fileName) ? (string) file_get_contents($fileName) : '';
+        $updated = self::addServiceEntry($services, $fullyClassifiedClassName);
+        if ($updated !== null && $updated !== $services) {
+            $this->writeFile($fileName, $updated);
         }
+    }
+
+    /**
+     * Adds an autowired service entry to the text of a services.yml file.
+     *
+     * The edit is text based so comments survive. The indentation of the
+     * existing entries is reused, an empty `services:` value (`{}`, `~`, `null`
+     * or nothing) is turned into a block mapping, and the entry is inserted at
+     * the end of the services section rather than the end of the file.
+     *
+     * @return string|null
+     *                     The new contents, the unchanged contents when the entry already
+     *                     exists, or NULL when the file can not be edited safely
+     *
+     * @internal
+     */
+    public static function addServiceEntry(string $services, string $className): ?string
+    {
+        $lines = explode("\n", $services);
+        $servicesLine = null;
+        foreach ($lines as $i => $line) {
+            if (preg_match('/^services:[ \t]*(?<value>[^#\r]*?)[ \t]*(?<comment>#.*?)?\r?$/', $line, $m) === 1) {
+                $servicesLine = $i;
+                break;
+            }
+        }
+        $indent = '  ';
+        if ($servicesLine === null) {
+            $result = rtrim($services, " \t\r\n") === '' ? '' : rtrim($services, "\n")."\n\n";
+            $result .= "services:\n".self::serviceEntry($indent, $className);
+        } else {
+            if (!in_array($m['value'], ['', '{}', '~', 'null', 'Null', 'NULL'], true)) {
+                // Something we do not know how to extend.
+                return null;
+            }
+            // Find the extent of the services section: every following line
+            // that is blank, a comment or indented.
+            $last = $servicesLine;
+            $indentFound = false;
+            $count = count($lines);
+            for ($i = $servicesLine + 1; $i < $count; ++$i) {
+                $line = $lines[$i];
+                if (trim($line) === '' || preg_match('/^\s*#/', $line) === 1) {
+                    continue;
+                }
+                if (preg_match('/^(?<indent>[ ]+)\S/', $line, $im) !== 1) {
+                    break;
+                }
+                if (!$indentFound) {
+                    $indent = $im['indent'];
+                    $indentFound = true;
+                }
+                $last = $i;
+            }
+            if (preg_match('/^\s+'.preg_quote($className, '/').':[ \t]*\r?$/m', $services) === 1) {
+                return $services;
+            }
+            $lines[$servicesLine] = 'services:'.(($m['comment'] ?? '') !== '' ? ' '.$m['comment'] : '');
+            $before = array_slice($lines, 0, $last + 1);
+            $after = array_slice($lines, $last + 1);
+            $entry = rtrim(self::serviceEntry($indent, $className), "\n");
+            $result = implode("\n", [...$before, ...($indentFound ? ['', $entry] : [$entry]), ...$after]);
+            if (!str_ends_with($result, "\n")) {
+                $result .= "\n";
+            }
+        }
+        $yaml = 'Symfony\\Component\\Yaml\\Yaml';
+        if (class_exists($yaml)) {
+            // Never leave a services.yml behind that does not parse.
+            try {
+                $yaml::parse($result);
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return $result;
+    }
+
+    private static function serviceEntry(string $indent, string $className): string
+    {
+        return "$indent$className:\n$indent  class: $className\n$indent  autowire: true\n";
     }
 
     /**
