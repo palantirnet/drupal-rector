@@ -49,5 +49,7 @@ return Architecture::define()
             __DIR__ . '/tests/src/Drupal10/Rector/Deprecation/ActionAnnotationToAttributeRector/BackwardsCompatibilityActionAnnotationToAttributeRectorTest.php',
             // Drupal module fixture class (Drupal\classcounter namespace), not autoloaded
             __DIR__ . '/tests/src/Rector/Convert/HookConvertRector/fixture-class-counter/src/Hook/CounterHooks.php',
+            // Drupal module fixture class with deliberately different file name casing
+            __DIR__ . '/tests/src/Rector/Convert/HookConvertRector/fixture-class-collision/case/src/Hook/COLLISIONCASEHOOKS.php',
         ],
     ]);

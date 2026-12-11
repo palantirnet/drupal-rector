@@ -30,7 +30,7 @@ class HookConvertRectorAddServiceEntryTest extends TestCase
 
     public static function provideCases(): \Iterator
     {
-        $entry = fn (string $i): string => "$i".self::CLASS_NAME.":\n$i  class: ".self::CLASS_NAME."\n$i  autowire: true\n";
+        $entry = static fn (string $i): string => "$i".self::CLASS_NAME.":\n$i  class: ".self::CLASS_NAME."\n$i  autowire: true\n";
         yield 'two space indent' => [
             "services:\n  mod.a:\n    class: A\n",
             "services:\n  mod.a:\n    class: A\n\n".$entry('  '),
