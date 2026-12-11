@@ -18,6 +18,7 @@ use PhpParser\Node\Stmt\Use_;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
+use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\NodeVisitorAbstract;
 use Rector\Configuration\Option;
 use Rector\Doctrine\CodeQuality\Utils\CaseStringHelper;
@@ -443,6 +444,15 @@ CODE_SAMPLE
             if (in_array($hook, self::PROCEDURAL_ONLY_HOOKS)) {
                 return null;
             }
+            // The function stays in the procedural file as a LegacyHook
+            // wrapper. Work on a deep copy so the hook class shares no nodes
+            // with it: later changes to the procedural file (like name
+            // importing) must not leak into the hook class, and the
+            // rewrites below must not leak into the wrapper.
+            $cloner = new NodeTraverser(new CloningVisitor());
+            $clone = $cloner->traverse([$node])[0];
+            assert($clone instanceof Function_);
+            $node = $clone;
             // Resolve __FUNCTION__ and unqualify things so TRUE doesn't
             // become \TRUE.
             $visitor = new class(new String_($node->name->toString())) extends NodeVisitorAbstract {
