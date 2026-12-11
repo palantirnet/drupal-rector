@@ -20,7 +20,6 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\NodeVisitorAbstract;
-use Rector\Configuration\Option;
 use Rector\Doctrine\CodeQuality\Utils\CaseStringHelper;
 use Rector\NodeTypeResolver\Node\AttributeKey;
 use Rector\PhpParser\Printer\BetterStandardPrinter;
@@ -105,7 +104,7 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
 
     public function __construct(BetterStandardPrinter $printer, private readonly DrupalRectorSettings $drupalRectorSettings)
     {
-        $this->isDryRun = in_array('--'.Option::DRY_RUN, $_SERVER['argv'] ?? []);
+        $this->isDryRun = self::isDryRunArgv($_SERVER['argv'] ?? []);
         $this->printer = $printer;
 
         try {
@@ -114,6 +113,21 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
             }
         } catch (\OutOfBoundsException $e) {
         }
+    }
+
+    /**
+     * Whether the command line asks for a dry run.
+     *
+     * Rector 2.9.3 removed Option::DRY_RUN_SHORT, but `-n` is still its short
+     * flag for `--dry-run`, so both are matched as literals.
+     *
+     * @param array<mixed> $argv
+     *
+     * @internal
+     */
+    public static function isDryRunArgv(array $argv): bool
+    {
+        return in_array('--dry-run', $argv, true) || in_array('-n', $argv, true);
     }
 
     /**
