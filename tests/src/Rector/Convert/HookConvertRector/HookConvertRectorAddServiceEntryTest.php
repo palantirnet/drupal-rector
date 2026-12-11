@@ -75,6 +75,18 @@ class HookConvertRectorAddServiceEntryTest extends TestCase
             "services:\n  mod.a:\n    class: A\n    arguments: [!tagged_locator { tag: mod.b }, !service_closure '@mod.c']\n  mod.d:\n    class: D\n    arguments: [!tagged_iterator mod.e]\n",
             "services:\n  mod.a:\n    class: A\n    arguments: [!tagged_locator { tag: mod.b }, !service_closure '@mod.c']\n  mod.d:\n    class: D\n    arguments: [!tagged_iterator mod.e]\n\n".$entry('  '),
         ];
+        yield 'trailing comment of the last entry' => [
+            "services:\n  mod.a:\n    tags:\n      - { name: access_check }\n      # named in SomeSubscriber\n",
+            "services:\n  mod.a:\n    tags:\n      - { name: access_check }\n      # named in SomeSubscriber\n\n".$entry('  '),
+        ];
+        yield 'trailing comment at entry indent' => [
+            "services:\n  mod.a:\n    class: A\n  # mod.b:\n  #   class: B\n",
+            "services:\n  mod.a:\n    class: A\n  # mod.b:\n  #   class: B\n\n".$entry('  '),
+        ];
+        yield 'trailing comment before another section' => [
+            "services:\n  mod.a:\n    class: A\n    # about A\n\n# Parameters follow.\nparameters:\n  foo: bar\n",
+            "services:\n  mod.a:\n    class: A\n    # about A\n\n".$entry('  ')."\n# Parameters follow.\nparameters:\n  foo: bar\n",
+        ];
         yield 'parameters only' => [
             "parameters:\n  foo: bar\n",
             "parameters:\n  foo: bar\n\nservices:\n".$entry('  '),

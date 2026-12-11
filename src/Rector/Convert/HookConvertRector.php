@@ -1028,7 +1028,17 @@ CODE_SAMPLE
             $count = count($lines);
             for ($i = $servicesLine + 1; $i < $count; ++$i) {
                 $line = $lines[$i];
-                if (trim($line) === '' || preg_match('/^\s*#/', $line) === 1) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                if (preg_match('/^(?<indent>\s*)#/', $line, $cm) === 1) {
+                    // A comment indented as deep as the entries (or deeper)
+                    // belongs to the entry above it, so the new service must
+                    // go after it. Less indented comments head the next
+                    // top-level key and stay where they are.
+                    if ($indentFound && strlen($cm['indent']) >= strlen($indent)) {
+                        $last = $i;
+                    }
                     continue;
                 }
                 if (preg_match('/^(?<indent>[ ]+)\S/', $line, $im) !== 1) {
