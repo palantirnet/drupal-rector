@@ -538,11 +538,15 @@ CODE_SAMPLE
             ]),
         ];
         if ($this->needsTranslationTrait) {
-            $useImports[] = new Use_([
-                class_exists('PhpParser\Node\UseItem')
-                ? new Node\UseItem(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait'))
-                : new Node\Stmt\UseUse(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait')),
-            ]);
+            // The procedural file may already import the trait, and a second
+            // import is a fatal "name already in use".
+            if (!$this->isImported('Drupal\Core\StringTranslation\StringTranslationTrait')) {
+                $useImports[] = new Use_([
+                    class_exists('PhpParser\Node\UseItem')
+                    ? new Node\UseItem(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait'))
+                    : new Node\Stmt\UseUse(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait')),
+                ]);
+            }
             array_unshift($this->hookClass->stmts, new Node\Stmt\TraitUse([new Node\Name('StringTranslationTrait')]));
         }
         $this->hookClass->setDocComment(new Doc("/**\n * Hook implementations for $this->module.\n */"));
@@ -553,6 +557,22 @@ CODE_SAMPLE
             ...$useImports,
             $this->hookClass,
         ];
+    }
+
+    /**
+     * Whether the collected imports already contain the (unaliased) class.
+     */
+    private function isImported(string $className): bool
+    {
+        foreach ($this->useStmts as $use) {
+            foreach ($use->uses as $item) {
+                if ($item->alias === null && strcasecmp($item->name->toString(), $className) === 0) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
