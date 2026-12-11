@@ -1154,6 +1154,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\FormLocation',
             'Below',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\Plugin\Field\FieldType\CommentItemInterface',
@@ -1161,6 +1162,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\FormLocation',
             'SeparatePage',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\Plugin\Field\FieldType\CommentItemInterface',
@@ -1168,6 +1170,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\CommentingStatus',
             'Hidden',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\Plugin\Field\FieldType\CommentItemInterface',
@@ -1175,6 +1178,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\CommentingStatus',
             'Closed',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\Plugin\Field\FieldType\CommentItemInterface',
@@ -1182,6 +1186,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\CommentingStatus',
             'Open',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\CommentInterface',
@@ -1189,6 +1194,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\AnonymousContact',
             'Forbidden',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\CommentInterface',
@@ -1196,6 +1202,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\AnonymousContact',
             'Allowed',
             '11.4.0',
+            enumValue: true,
         ),
         new ClassConstantToClassConstantConfiguration(
             'Drupal\comment\CommentInterface',
@@ -1203,6 +1210,7 @@ return static function (RectorConfig $rectorConfig): void {
             'Drupal\comment\AnonymousContact',
             'Required',
             '11.4.0',
+            enumValue: true,
         ),
     ], 'drupal/core', '>=11.4.0 <14.0.0');
 

@@ -17,13 +17,19 @@ final class ClassConstantToClassConstantConfiguration implements VersionedConfig
 
     private string $introducedVersion;
 
-    public function __construct(string $deprecatedClass, string $deprecated, string $class, string $constant, string $introducedVersion = '0.0.0')
+    private bool $enumValue;
+
+    /**
+     * @param bool $enumValue emit `Enum::Case->value` instead of `Enum::Case`, for a backed enum that replaces a scalar constant
+     */
+    public function __construct(string $deprecatedClass, string $deprecated, string $class, string $constant, string $introducedVersion = '0.0.0', bool $enumValue = false)
     {
         $this->deprecatedClass = $deprecatedClass;
         $this->deprecated = $deprecated;
         $this->class = $class;
         $this->constant = $constant;
         $this->introducedVersion = $introducedVersion;
+        $this->enumValue = $enumValue;
 
         RectorAssert::className($deprecatedClass);
         RectorAssert::className($class);
@@ -54,5 +60,10 @@ final class ClassConstantToClassConstantConfiguration implements VersionedConfig
     public function getIntroducedVersion(): string
     {
         return $this->introducedVersion;
+    }
+
+    public function isEnumValue(): bool
+    {
+        return $this->enumValue;
     }
 }
