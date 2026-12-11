@@ -32,6 +32,11 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
     public const IN_BC_DEPRECATED_CALLABLE = 'drupal_rector_in_bc_deprecated_callable';
 
     /**
+     * Superglobals: visible in every scope, so never captured by a closure.
+     */
+    private const SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
+
+    /**
      * Per file: whether its source mentions backwardsCompatibleCall at all.
      *
      * @var \WeakMap<\Rector\ValueObject\Application\File, bool>|null
@@ -285,7 +290,9 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
     }
 
     /**
-     * Builds a `function () use (&$a, &$b) { <expr>; }` closure.
+     * Builds a `function () use (&$a, $b) { <expr>; }` closure: the by-reference
+     * variables are captured by reference, every other variable the expression
+     * reads by value.
      *
      * When $returnsValue is true the body is `return <expr>;`, otherwise it is
      * the bare expression statement `<expr>;` so PHPStan does not flag the use
@@ -295,10 +302,19 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
      */
     private function createByReferenceClosure(Node\Expr $expr, array $variableNames, bool $returnsValue): Closure
     {
-        $uses = array_map(
-            static fn (string $name): ClosureUse => new ClosureUse(new Node\Expr\Variable($name), true),
-            $variableNames
-        );
+        // The closure body is a new scope: every other variable the expression
+        // reads has to be captured too (by value), or it is undefined inside.
+        $captured = [];
+        $this->collectCapturableVariableNames($expr, [], $captured);
+        $byRef = array_fill_keys($variableNames, true);
+        foreach ($variableNames as $name) {
+            $captured[$name] = true;
+        }
+
+        $uses = [];
+        foreach (array_keys($captured) as $name) {
+            $uses[] = new ClosureUse(new Node\Expr\Variable($name), isset($byRef[$name]));
+        }
 
         $statement = $returnsValue ? new Return_($expr) : new Expression($expr);
 
@@ -306,6 +322,69 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
             'uses' => $uses,
             'stmts' => [$statement],
         ]);
+    }
+
+    /**
+     * Collects, in first-occurrence order, the names of the variables a node
+     * reads from its enclosing scope.
+     *
+     * `$this` and superglobals are skipped (closures bind or see them anyway).
+     * A nested closure only needs its own `use` variables from this scope, its
+     * body is not entered. A nested arrow function auto-captures, so its body
+     * counts, except for its own parameters. Variable-variables (`$$x`) can
+     * only be captured through the variables inside the name expression; the
+     * dynamically named variable itself cannot be captured by name.
+     *
+     * @param string[]            $exclude  variable names that are local to a nested arrow function
+     * @param array<string, true> $captured
+     */
+    private function collectCapturableVariableNames(Node $node, array $exclude, array &$captured): void
+    {
+        if ($node instanceof Node\Expr\Variable) {
+            if (is_string($node->name)) {
+                if ($node->name !== 'this'
+                    && !in_array($node->name, $exclude, true)
+                    && !in_array($node->name, self::SUPERGLOBALS, true)
+                ) {
+                    $captured[$node->name] = true;
+                }
+            } else {
+                $this->collectCapturableVariableNames($node->name, $exclude, $captured);
+            }
+
+            return;
+        }
+
+        if ($node instanceof Closure) {
+            foreach ($node->uses as $use) {
+                $this->collectCapturableVariableNames($use->var, $exclude, $captured);
+            }
+
+            return;
+        }
+
+        if ($node instanceof ArrowFunction) {
+            foreach ($node->params as $param) {
+                if ($param->var instanceof Node\Expr\Variable && is_string($param->var->name)) {
+                    $exclude[] = $param->var->name;
+                }
+                if ($param->default !== null) {
+                    $this->collectCapturableVariableNames($param->default, $exclude, $captured);
+                }
+            }
+            $this->collectCapturableVariableNames($node->expr, $exclude, $captured);
+
+            return;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            $child = $node->$name;
+            foreach (is_array($child) ? $child : [$child] as $item) {
+                if ($item instanceof Node) {
+                    $this->collectCapturableVariableNames($item, $exclude, $captured);
+                }
+            }
+        }
     }
 
     /**
