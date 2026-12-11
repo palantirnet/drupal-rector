@@ -12,6 +12,10 @@ release-by-release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Drupal sets no longer make Rector report "These skipped rules are never registered". The incompatible Symfony and PHPUnit rules they skip are now also registered, so the warning is gone, and `rector validate-config` no longer fails on them, when your config doesn't load the sets those rules belong to. The rules still never run. If you added one of them to `withRules()` to silence the warning, remove it.
+
 ## [1.3.0] — 2026-12-11
 
 ### Added
