@@ -33,13 +33,15 @@ class HookConvertRectorMinimumCore111Test extends AbstractDrupalRectorTestCase
 
     public function testFunctionCalledByNameStaysAsWrapperWithoutServicesYml(): void
     {
-        // calledbyname_cron() is called from caller.inc, so it can not be removed.
+        // caller.inc calls the cron and login/logout functions (directly, as a
+        // string and fully qualified), so those can not be removed.
         $this->doTestFile(__DIR__.'/fixture-called-by-name/calledbyname.module.inc');
 
         $written = $this->flush();
         $this->assertSame(['CalledbynameHooks.php'], array_keys($written));
-        $this->assertStringContainsString("#[Hook('cron')]", $written['CalledbynameHooks.php']);
-        $this->assertStringContainsString("#[Hook('user_cancel')]", $written['CalledbynameHooks.php']);
+        foreach (['cron', 'user_login', 'user_logout', 'user_cancel'] as $hook) {
+            $this->assertStringContainsString("#[Hook('$hook')]", $written['CalledbynameHooks.php']);
+        }
     }
 
     public function provideConfigFilePath(): string
