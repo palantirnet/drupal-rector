@@ -16,6 +16,10 @@ use Rector\Symfony\Symfony61\Rector\Class_\CommandConfigureToAttributeRector;
  * activate on the Symfony packages Drupal core depends on, but some of their
  * rewrites assume the full Symfony framework. `skip()` is additive, so this
  * merges with the project's own `withSkip()` list.
+ *
+ * Each rule is also registered: Rector warns about "skipped rules that are never
+ * registered" when the project doesn't load the set a rule belongs to, and the
+ * user can't remove a skip that comes from here. A skipped rule never runs.
  */
 return static function (RectorConfig $rectorConfig): void {
     // Drupal registers event subscribers through the `event_subscriber` service
@@ -25,6 +29,7 @@ return static function (RectorConfig $rectorConfig): void {
     // 'Service "…" must implement interface "…\EventSubscriberInterface"'.
     // https://github.com/palantirnet/drupal-rector/issues/446
     if (class_exists(EventSubscriberToAttributeRector::class)) {
+        $rectorConfig->rule(EventSubscriberToAttributeRector::class);
         $rectorConfig->skip([EventSubscriberToAttributeRector::class]);
     }
 
@@ -48,6 +53,7 @@ return static function (RectorConfig $rectorConfig): void {
     // that fix is released.
     // https://www.drupal.org/i/3638148
     if (class_exists(AddDoesNotPerformAssertionToNonAssertingTestRector::class)) {
+        $rectorConfig->rule(AddDoesNotPerformAssertionToNonAssertingTestRector::class);
         $rectorConfig->skip([AddDoesNotPerformAssertionToNonAssertingTestRector::class]);
     }
 
@@ -62,6 +68,7 @@ return static function (RectorConfig $rectorConfig): void {
     // https://github.com/rectorphp/rector/issues/9966
     // https://www.drupal.org/i/3638148
     if (class_exists(CreateStubOverCreateMockArgRector::class)) {
+        $rectorConfig->rule(CreateStubOverCreateMockArgRector::class);
         $rectorConfig->skip([CreateStubOverCreateMockArgRector::class]);
     }
 
@@ -79,6 +86,7 @@ return static function (RectorConfig $rectorConfig): void {
     // https://github.com/rectorphp/rector-phpunit/pull/823
     // https://www.drupal.org/i/3638148
     if (class_exists(ExpressionCreateMockToCreateStubRector::class)) {
+        $rectorConfig->rule(ExpressionCreateMockToCreateStubRector::class);
         $rectorConfig->skip([ExpressionCreateMockToCreateStubRector::class]);
     }
 
@@ -92,6 +100,7 @@ return static function (RectorConfig $rectorConfig): void {
     // is merged and released, and drupal-rector requires that Rector version.
     // https://www.drupal.org/i/3638148
     if (class_exists(CommandConfigureToAttributeRector::class)) {
+        $rectorConfig->rule(CommandConfigureToAttributeRector::class);
         $rectorConfig->skip([CommandConfigureToAttributeRector::class]);
     }
 };

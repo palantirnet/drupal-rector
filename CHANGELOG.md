@@ -12,6 +12,15 @@ release-by-release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `HookConvertRector` no longer writes an invalid `services.yml`. The new entry now follows the indentation of the existing entries (it was always two spaces), replaces an empty `services: {}` or `services: ~`, and is added at the end of the `services:` section instead of the end of the file. When the file can not be extended safely it is left untouched.
+- `HookConvertRector` keeps a procedural hook function, as a `#[LegacyHook]` wrapper, when the module still calls it by name (directly or as a string callable) and no wrapper would otherwise be left, which used to cause "Function not found" errors.
+- `HookConvertRector` no longer converts functions that already delegate to a hook class: functions with a `LegacyHook` attribute (even when the import is missing) and functions whose body is only a call on `\Drupal::service(X::class)` or `\Drupal::classResolver(X::class)`.
+- `HookConvertRector` no longer generates a hook class whose name differs only in case from an existing file in `src/Hook`, or that clashes with an imported class of the same name.
+- `HookConvertRector` no longer produces `static` closures that use `$this` after rewriting `t()`, leaves `t()` alone inside nested classes and functions, and no longer imports `StringTranslationTrait` twice.
+- The Drupal sets no longer make Rector report "These skipped rules are never registered". The incompatible Symfony and PHPUnit rules they skip are now also registered, so the warning is gone, and `rector validate-config` no longer fails on them, when your config doesn't load the sets those rules belong to. The rules still never run. If you added one of them to `withRules()` to silence the warning, remove it.
+
 ## [1.3.0] — 2026-12-11
 
 ### Added

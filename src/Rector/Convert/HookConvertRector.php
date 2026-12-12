@@ -15,7 +15,6 @@ use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Use_;
-use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitor\CloningVisitor;
@@ -49,6 +48,13 @@ class HookConvertRector extends AbstractRector implements DocumentedRuleInterfac
      * @var array<string, bool>
      */
     private array $moduleExistsCache = [];
+
+    /**
+     * Cache for isCalledByName(): the called names per module directory.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $calledNamesCache = [];
 
     /**
      * Whether any converted method needed StringTranslationTrait.
@@ -215,9 +221,13 @@ CODE_SAMPLE
             // with importNames() a later pass also sees the imports added for
             // the LegacyHook wrappers. Those belong to the procedural file; in
             // the hook class the self-import is a fatal "name already in use".
+            $hookClassName = $this->module !== '' && isset($this->hookClass->name) ? $this->hookClass->name->toString() : null;
             $uses = array_values(array_filter(
                 $node->uses,
-                fn ($use): bool => !in_array($use->name->toString(), $this->wrapperImports(), true),
+                // An import named like the hook class would clash with it,
+                // whatever it points to.
+                fn ($use): bool => !in_array($use->name->toString(), $this->wrapperImports(), true)
+                    && ($hookClassName === null || strcasecmp($use->getAlias()->toString(), $hookClassName) !== 0),
             ));
             if ($uses !== []) {
                 // For some unknown reason some Use_ statements are passed twice
@@ -231,13 +241,8 @@ CODE_SAMPLE
             if ($node->name->toString() === 'system_theme') {
                 return null;
             }
-            // Skip already converted hooks marked with the LegacyHook attribute.
-            foreach ($node->attrGroups as $attrGroup) {
-                foreach ($attrGroup->attrs as $attribute) {
-                    if ($this->getName($attribute->name) == 'Drupal\\Core\\Hook\\Attribute\\LegacyHook') {
-                        return null;
-                    }
-                }
+            if ($this->isAlreadyConverted($node)) {
+                return null;
             }
 
             if ($this->module && $this->nestedRuleRunner && $this->willBeConverted($node)) {
@@ -267,11 +272,143 @@ CODE_SAMPLE
                     $remove_node = NodeTraverser::REMOVE_NODE;
                 }
 
-                return $this->useLegacyWrapper ? $this->getLegacyHookFunction($node) : $remove_node;
+                // A function that other code still calls by name must stay, even
+                // when the module no longer needs the wrapper for old cores.
+                return $this->useLegacyWrapper || $this->isCalledByName($node->name->toString()) ? $this->getLegacyHookFunction($node) : $remove_node;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether the function already delegates to a hook class.
+     *
+     * That is the case when it carries a LegacyHook attribute, compared by its
+     * short name because modules sometimes forget the import and the attribute
+     * then resolves to a plain "LegacyHook", or when its whole body is a call on
+     * \Drupal::service(X::class) or \Drupal::classResolver(X::class). The target
+     * class is not ours, so such a function is left alone.
+     */
+    protected function isAlreadyConverted(Function_ $node): bool
+    {
+        foreach ($node->attrGroups as $attrGroup) {
+            foreach ($attrGroup->attrs as $attribute) {
+                if ($attribute->name->getLast() === 'LegacyHook') {
+                    return true;
+                }
+            }
+        }
+        if (count($node->stmts) !== 1) {
+            return false;
+        }
+        $stmt = $node->stmts[0];
+        $expr = $stmt instanceof Node\Stmt\Expression || $stmt instanceof Node\Stmt\Return_ ? $stmt->expr : null;
+        if (!$expr instanceof Node\Expr\MethodCall || !$expr->var instanceof Node\Expr\StaticCall) {
+            return false;
+        }
+        $call = $expr->var;
+
+        return $call->class instanceof Node\Name
+            && $call->class->toString() === 'Drupal'
+            && $call->name instanceof Node\Identifier
+            && in_array($call->name->toString(), ['service', 'classResolver'], true)
+            && isset($call->args[0])
+            && $call->args[0] instanceof Node\Arg
+            && $call->args[0]->value instanceof Node\Expr\ClassConstFetch
+            && $this->looksLikeHookClass($call->args[0]->value->class);
+    }
+
+    /**
+     * Whether the class looks like a hook class.
+     *
+     * Its resolved name has a Hook or Hooks namespace segment, or its short name
+     * ends in Hooks. A plain service (a cron runner, say) does not count.
+     */
+    private function looksLikeHookClass(Node $class): bool
+    {
+        $name = $this->getName($class);
+        if ($name === null) {
+            return false;
+        }
+        $segments = explode('\\', ltrim($name, '\\'));
+        $short = array_pop($segments);
+        foreach ($segments as $segment) {
+            if (in_array(strtolower($segment), ['hook', 'hooks'], true)) {
+                return true;
+            }
+        }
+
+        return str_ends_with(strtolower($short), 'hooks');
+    }
+
+    /**
+     * Whether code in the module directory calls the function by name.
+     *
+     * Looks for direct calls and for the name as a string (a callable such as
+     * '#submit' => ['name'] or call_user_func('name')). The declaration itself
+     * does not count. When in doubt this errs on keeping the function.
+     */
+    protected function isCalledByName(string $functionName): bool
+    {
+        if (!isset($this->calledNamesCache[$this->moduleDir])) {
+            $this->calledNamesCache[$this->moduleDir] = $this->collectCalledNames($this->moduleDir);
+        }
+
+        return isset($this->calledNamesCache[$this->moduleDir][strtolower($functionName)]);
+    }
+
+    /**
+     * Collects the (lowercased) names called, or used as strings, in a directory.
+     *
+     * @return array<string, true>
+     */
+    private function collectCalledNames(string $dir): array
+    {
+        $names = [];
+        if ($dir === '' || !is_dir($dir)) {
+            return $names;
+        }
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveCallbackFilterIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                    static fn (\SplFileInfo $file): bool => !in_array($file->getFilename(), ['.git', 'node_modules', 'vendor'], true),
+                ),
+                \RecursiveIteratorIterator::LEAVES_ONLY,
+                \RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+            foreach ($iterator as $file) {
+                if (!in_array($file->getExtension(), ['php', 'module', 'inc', 'install', 'theme', 'profile', 'test'], true) || $file->getSize() > 2_000_000) {
+                    continue;
+                }
+                $code = @file_get_contents($file->getPathname());
+                if ($code === false) {
+                    continue;
+                }
+                $previous = null;
+                $tokens = array_values(array_filter(
+                    token_get_all($code),
+                    static fn ($token): bool => !is_array($token) || !in_array($token[0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true),
+                ));
+                foreach ($tokens as $i => $token) {
+                    if (is_array($token) && $token[0] === \T_CONSTANT_ENCAPSED_STRING) {
+                        $names[strtolower(trim($token[1], '\'"'))] = true;
+                    } elseif (is_array($token) && in_array($token[0], [\T_STRING, \T_NAME_QUALIFIED, \T_NAME_FULLY_QUALIFIED], true) && ($tokens[$i + 1] ?? null) === '(') {
+                        $isDeclaration = is_array($previous) && in_array($previous[0], [\T_FUNCTION, \T_OBJECT_OPERATOR, \T_NULLSAFE_OBJECT_OPERATOR, \T_DOUBLE_COLON, \T_NEW], true);
+                        $isByRefDeclaration = $previous === '&' && is_array($tokens[$i - 2] ?? null) && $tokens[$i - 2][0] === \T_FUNCTION;
+                        if (!$isDeclaration && !$isByRefDeclaration) {
+                            $names[strtolower(ltrim(strrchr('\\'.$token[1], '\\'), '\\'))] = true;
+                        }
+                    }
+                    $previous = $token;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // An unreadable directory: use what has been found.
+        }
+
+        return $names;
     }
 
     /**
@@ -311,7 +448,7 @@ CODE_SAMPLE
                 $candidate = "$hookClassName$counter";
                 $hookClassFilename = "$this->moduleDir/src/Hook/$candidate.php";
                 $counter = $counter ? $counter + 1 : 1;
-            } while (file_exists($hookClassFilename));
+            } while (file_exists($hookClassFilename) || $this->hookClassFileExistsIgnoringCase("$this->moduleDir/src/Hook", $candidate));
             $namespace = implode('\\', ['Drupal', $this->module, 'Hook']);
             $this->hookClass = new Class_(new Node\Identifier($candidate));
             // Using $this->nodeFactory->createStaticCall() results in
@@ -321,6 +458,23 @@ CODE_SAMPLE
             $this->useStmts = [];
             $this->needsTranslationTrait = false;
         }
+    }
+
+    /**
+     * Whether src/Hook has a file for the class, ignoring case.
+     *
+     * file_exists() is case sensitive on Linux, but class names are not, and a
+     * checkout on a case insensitive file system sees both files as one.
+     */
+    private function hookClassFileExistsIgnoringCase(string $hookDir, string $className): bool
+    {
+        foreach (is_dir($hookDir) ? (scandir($hookDir) ?: []) : [] as $file) {
+            if (strcasecmp($file, "$className.php") === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -407,11 +561,15 @@ CODE_SAMPLE
             ]),
         ];
         if ($this->needsTranslationTrait) {
-            $useImports[] = new Use_([
-                class_exists('PhpParser\Node\UseItem')
-                ? new Node\UseItem(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait'))
-                : new Node\Stmt\UseUse(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait')),
-            ]);
+            // The procedural file may already import the trait, and a second
+            // import is a fatal "name already in use".
+            if (!$this->isImported('Drupal\Core\StringTranslation\StringTranslationTrait')) {
+                $useImports[] = new Use_([
+                    class_exists('PhpParser\Node\UseItem')
+                    ? new Node\UseItem(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait'))
+                    : new Node\Stmt\UseUse(new Node\Name('Drupal\Core\StringTranslation\StringTranslationTrait')),
+                ]);
+            }
             array_unshift($this->hookClass->stmts, new Node\Stmt\TraitUse([new Node\Name('StringTranslationTrait')]));
         }
         $this->hookClass->setDocComment(new Doc("/**\n * Hook implementations for $this->module.\n */"));
@@ -422,6 +580,22 @@ CODE_SAMPLE
             ...$useImports,
             $this->hookClass,
         ];
+    }
+
+    /**
+     * Whether the collected imports already contain the (unaliased) class.
+     */
+    private function isImported(string $className): bool
+    {
+        foreach ($this->useStmts as $use) {
+            foreach ($use->uses as $item) {
+                if ($item->alias === null && strcasecmp($item->name->toString(), $className) === 0) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -475,16 +649,60 @@ CODE_SAMPLE
                  */
                 public bool $usedTranslation = false;
 
+                /**
+                 * The closures around the current node, innermost last.
+                 *
+                 * @var array<Node\Expr\Closure|Node\Expr\ArrowFunction>
+                 */
+                private array $closures = [];
+
+                /**
+                 * How deep the current node is inside a nested class or function.
+                 *
+                 * $this does not refer to the hook class there.
+                 */
+                private int $foreignScopeDepth = 0;
+
+                private bool $rootSeen = false;
+
                 public function __construct(protected String_ $functionName)
                 {
                 }
 
+                public function enterNode(Node $node)
+                {
+                    if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction) {
+                        $this->closures[] = $node;
+                    } elseif ($node instanceof Class_ || $node instanceof Function_) {
+                        // The first function is the hook function itself.
+                        if ($node instanceof Function_ && !$this->rootSeen) {
+                            $this->rootSeen = true;
+                        } else {
+                            ++$this->foreignScopeDepth;
+                        }
+                    }
+
+                    return null;
+                }
+
                 public function leaveNode(Node $node)
                 {
+                    if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction) {
+                        array_pop($this->closures);
+                    } elseif (($node instanceof Class_ || $node instanceof Function_) && $this->foreignScopeDepth > 0) {
+                        --$this->foreignScopeDepth;
+                    }
                     // Rewrite the global t() to $this->t() so the method uses
-                    // StringTranslationTrait. Matches both t() and \t().
-                    if ($node instanceof Node\Expr\FuncCall && $node->name instanceof Node\Name && $node->name->toString() === 't') {
+                    // StringTranslationTrait. Matches both t() and \t(). Not
+                    // inside a nested class or function, where $this is another
+                    // object (or undefined).
+                    if ($this->foreignScopeDepth === 0 && $node instanceof Node\Expr\FuncCall && $node->name instanceof Node\Name && $node->name->toString() === 't') {
                         $this->usedTranslation = true;
+                        // A static closure has no $this, so make the closures
+                        // around the call non-static.
+                        foreach ($this->closures as $closure) {
+                            $closure->static = false;
+                        }
 
                         return new Node\Expr\MethodCall(new Node\Expr\Variable('this'), new Node\Identifier('t'), $node->args);
                     }
@@ -662,12 +880,45 @@ CODE_SAMPLE
     {
         $methodCall = new Node\Expr\MethodCall($this->drupalServiceCall, $this->getMethodName($node), self::convertParamsToArgs($node));
         $isVoid = $node->returnType instanceof Node\Identifier && $node->returnType->toString() === 'void';
-        $hasReturn = !$isVoid && (new NodeFinder())->findFirst([$node], static fn (Node $n) => $n instanceof Node\Stmt\Return_ && $n->expr !== null);
+        $hasReturn = !$isVoid && self::hasOwnReturnValue($node->stmts);
         $node->stmts = [$hasReturn ? new Node\Stmt\Return_($methodCall) : new Node\Stmt\Expression($methodCall)];
         // Mark this function as a legacy hook.
         $node->attrGroups[] = new Node\AttributeGroup([new Node\Attribute(new FullyQualified('Drupal\Core\Hook\Attribute\LegacyHook'))]);
 
         return $node;
+    }
+
+    /**
+     * Whether the statements contain a `return <expr>` of their own function.
+     *
+     * Does not descend into closures, arrow functions, nested functions or
+     * classes, whose returns belong to something else.
+     *
+     * @param array<mixed> $nodes
+     */
+    private static function hasOwnReturnValue(array $nodes): bool
+    {
+        foreach ($nodes as $child) {
+            if (is_array($child)) {
+                if (self::hasOwnReturnValue($child)) {
+                    return true;
+                }
+            } elseif ($child instanceof Node) {
+                if ($child instanceof Node\Stmt\Return_ && $child->expr !== null) {
+                    return true;
+                }
+                if ($child instanceof Node\FunctionLike || $child instanceof Node\Stmt\ClassLike) {
+                    continue;
+                }
+                foreach ($child->getSubNodeNames() as $name) {
+                    if (self::hasOwnReturnValue([$child->$name])) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     protected function writeFile(string $fileName, string $contents): void
@@ -677,15 +928,99 @@ CODE_SAMPLE
 
     protected function writeServicesYml(string $fileName, string $fullyClassifiedClassName): void
     {
-        $services = is_file($fileName) ? file_get_contents($fileName) : '';
-        $id = "\n  $fullyClassifiedClassName:\n";
-        if (!str_contains($services, $id)) {
-            if (!str_contains($services, 'services:')) {
-                $services .= "\nservices:";
-            }
-            $services .= "$id    class: $fullyClassifiedClassName\n    autowire: true\n";
-            $this->writeFile($fileName, $services);
+        $services = is_file($fileName) ? (string) file_get_contents($fileName) : '';
+        $updated = self::addServiceEntry($services, $fullyClassifiedClassName);
+        if ($updated === null) {
+            // The hook class is already written and the procedural code calls
+            // it as a service, so a missing entry must not go unnoticed.
+            fwrite(\STDERR, "[WARNING] HookConvertRector could not add $fullyClassifiedClassName to $fileName, add it as an autowired service by hand.\n");
+        } elseif ($updated !== $services) {
+            $this->writeFile($fileName, $updated);
         }
+    }
+
+    /**
+     * Adds an autowired service entry to the text of a services.yml file.
+     *
+     * The edit is text based so comments survive. The indentation of the
+     * existing entries is reused, an empty `services:` value (`{}`, `~`, `null`
+     * or nothing) is turned into a block mapping, and the entry is inserted at
+     * the end of the services section rather than the end of the file.
+     *
+     * @return string|null
+     *                     The new contents, the unchanged contents when the entry already
+     *                     exists, or NULL when the file can not be edited safely
+     *
+     * @internal
+     */
+    public static function addServiceEntry(string $services, string $className): ?string
+    {
+        $lines = explode("\n", $services);
+        $servicesLine = null;
+        foreach ($lines as $i => $line) {
+            if (preg_match('/^services:[ \t]*(?<value>[^#\r]*?)[ \t]*(?<comment>#.*?)?\r?$/', $line, $m) === 1) {
+                $servicesLine = $i;
+                break;
+            }
+        }
+        $indent = '  ';
+        if ($servicesLine === null) {
+            $result = rtrim($services, " \t\r\n") === '' ? '' : rtrim($services, "\n")."\n\n";
+            $result .= "services:\n".self::serviceEntry($indent, $className);
+        } else {
+            if (!in_array($m['value'], ['', '{}', '~', 'null', 'Null', 'NULL'], true)) {
+                // Something we do not know how to extend.
+                return null;
+            }
+            // Find the extent of the services section: every following line
+            // that is blank, a comment or indented.
+            $last = $servicesLine;
+            $indentFound = false;
+            $count = count($lines);
+            for ($i = $servicesLine + 1; $i < $count; ++$i) {
+                $line = $lines[$i];
+                if (trim($line) === '' || preg_match('/^\s*#/', $line) === 1) {
+                    continue;
+                }
+                if (preg_match('/^(?<indent>[ ]+)\S/', $line, $im) !== 1) {
+                    break;
+                }
+                if (!$indentFound) {
+                    $indent = $im['indent'];
+                    $indentFound = true;
+                }
+                $last = $i;
+            }
+            if (preg_match('/^\s+'.preg_quote($className, '/').':[ \t]*\r?$/m', $services) === 1) {
+                return $services;
+            }
+            $lines[$servicesLine] = 'services:'.(($m['comment'] ?? '') !== '' ? ' '.$m['comment'] : '');
+            $before = array_slice($lines, 0, $last + 1);
+            $after = array_slice($lines, $last + 1);
+            $entry = rtrim(self::serviceEntry($indent, $className), "\n");
+            $result = implode("\n", [...$before, ...($indentFound ? ['', $entry] : [$entry]), ...$after]);
+            if (!str_ends_with($result, "\n")) {
+                $result .= "\n";
+            }
+        }
+        $yaml = 'Symfony\\Component\\Yaml\\Yaml';
+        if (class_exists($yaml)) {
+            // Never leave a services.yml behind that does not parse. Drupal
+            // parses with custom tags (!tagged_iterator, !tagged_locator,
+            // !service_closure), so they must not count as invalid here.
+            try {
+                $yaml::parse($result, $yaml::PARSE_CUSTOM_TAGS);
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return $result;
+    }
+
+    private static function serviceEntry(string $indent, string $className): string
+    {
+        return "$indent$className:\n$indent  class: $className\n$indent  autowire: true\n";
     }
 
     /**
