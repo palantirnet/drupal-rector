@@ -94,9 +94,15 @@ CODE_AFTER,
         }
 
         // We add a fully qualified class name and the parameters in `rector.php` adds the use statement.
-        return new Node\Expr\ClassConstFetch(
+        $replacement = new Node\Expr\ClassConstFetch(
             new Node\Name\FullyQualified($configuration->getClass()),
             new Node\Identifier($configuration->getConstant())
         );
+
+        if ($configuration->isEnumValue()) {
+            return new Node\Expr\PropertyFetch($replacement, 'value');
+        }
+
+        return $replacement;
     }
 }
