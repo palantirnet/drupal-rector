@@ -32,6 +32,14 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
     public const IN_BC_DEPRECATED_CALLABLE = 'drupal_rector_in_bc_deprecated_callable';
 
     /**
+     * Node attribute: true when the node is part of a constant expression
+     * (parameter default, property default, constant, enum case, static
+     * variable default or attribute argument), where a function or method call
+     * is a fatal error.
+     */
+    public const IN_CONSTANT_EXPRESSION = 'drupal_rector_in_constant_expression';
+
+    /**
      * Superglobals: visible in every scope, so never captured by a closure.
      */
     private const SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
@@ -228,6 +236,13 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
                 return $result;
             }
 
+            // The wrapper is a call, which PHP rejects in a constant expression
+            // ("Constant expression contains invalid operations"). Leave the
+            // node alone there rather than break the file.
+            if ($this->isInConstantExpression($node)) {
+                return null;
+            }
+
             if ($node instanceof Node\Expr && $result instanceof Node\Expr) {
                 return $this->createBcCallOnExpr($node, $result, $configuration);
             }
@@ -236,6 +251,89 @@ abstract class AbstractDrupalCoreRector extends AbstractRector implements Config
         }
 
         return null;
+    }
+
+    /**
+     * Whether the node sits where PHP only allows a constant expression: a
+     * parameter or property default, a class or global constant value, an enum
+     * case value, a static variable default or an attribute argument.
+     *
+     * Rector 2 no longer sets a parent attribute, so the file is tagged once,
+     * like isTaggedInBackwardsCompatibleCall().
+     */
+    protected function isInConstantExpression(Node $node): bool
+    {
+        $tag = $node->getAttribute(self::IN_CONSTANT_EXPRESSION);
+        if ($tag === null) {
+            try {
+                $stmts = $this->getFile()->getNewStmts();
+            } catch (\Throwable) {
+                return false;
+            }
+
+            $constantContainers = [
+                Node\Param::class => ['default'],
+                Node\PropertyItem::class => ['default'],
+                Node\Const_::class => ['value'],
+                Node\Stmt\EnumCase::class => ['expr'],
+                Node\StaticVar::class => ['default'],
+                Node\Attribute::class => ['args'],
+            ];
+            $visitor = new class($constantContainers) extends NodeVisitorAbstract {
+                /**
+                 * @param array<class-string<Node>, string[]> $containers
+                 */
+                public function __construct(private readonly array $containers)
+                {
+                }
+
+                public function enterNode(Node $node)
+                {
+                    if ($node->getAttribute(AbstractDrupalCoreRector::IN_CONSTANT_EXPRESSION) !== true) {
+                        $node->setAttribute(AbstractDrupalCoreRector::IN_CONSTANT_EXPRESSION, false);
+                    }
+                    foreach ($this->containers as $class => $subNodeNames) {
+                        if (!$node instanceof $class) {
+                            continue;
+                        }
+                        // Only the value part is a constant expression: tag it
+                        // with a nested traversal and leave the rest (such as
+                        // the parameter's own name) alone.
+                        foreach ($subNodeNames as $name) {
+                            $this->tagAll($node->$name);
+                        }
+                    }
+
+                    return null;
+                }
+
+                private function tagAll(mixed $value): void
+                {
+                    foreach (is_array($value) ? $value : [$value] as $item) {
+                        if ($item instanceof Node) {
+                            (new NodeTraverser(new class extends NodeVisitorAbstract {
+                                public function enterNode(Node $node)
+                                {
+                                    $node->setAttribute(AbstractDrupalCoreRector::IN_CONSTANT_EXPRESSION, true);
+
+                                    return null;
+                                }
+                            }))->traverse([$item]);
+                        }
+                    }
+                }
+            };
+            (new NodeTraverser($visitor))->traverse($stmts);
+
+            $tag = $node->getAttribute(self::IN_CONSTANT_EXPRESSION);
+            if ($tag === null) {
+                // Not part of the file's statements (created by another rector).
+                $node->setAttribute(self::IN_CONSTANT_EXPRESSION, false);
+                $tag = false;
+            }
+        }
+
+        return $tag === true;
     }
 
     /**

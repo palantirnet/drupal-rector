@@ -156,6 +156,12 @@ final class ReplacePdoFetchConstantsRector extends AbstractDrupalCoreRector
         }
 
         if ($this->supportBackwardsCompatibility($configuration)) {
+            // A call is not allowed in a constant expression (parameter or
+            // property default, constant value): leave the value alone there.
+            if ($this->isInConstantExpression($value)) {
+                return null;
+            }
+
             return $this->createBcCallOnExpr($value, $replacement, $configuration->getIntroducedVersion());
         }
 
