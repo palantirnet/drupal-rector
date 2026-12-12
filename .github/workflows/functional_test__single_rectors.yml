@@ -60,12 +60,24 @@ jobs:
           composer require --dev 'drupal/core-dev:^11.0' 'palantirnet/drupal-rector:@dev' \
             -W --no-interaction --no-progress --ansi
 
-      - name: 'Prepare rector_examples folder in the drupal modules directory'
+      # Every directory in tests/functional is one test: fixture/<name> is the
+      # extension, rector.php its config and fixture/<name>_updated the expected
+      # result. Themes go in web/themes/custom, everything else in
+      # web/modules/custom.
+      - name: 'Copy the fixtures into the Drupal modules and themes directories'
         run: |
           cd ~/drupal
-          mkdir -p web/modules/custom
-          cp -R "${GITHUB_WORKSPACE}/tests/functional/hookconvertrector/fixture/hookconvertrector" web/modules/custom/hookconvertrector
-          cp -R "${GITHUB_WORKSPACE}/tests/functional/hookconvertrector_theme/fixture/hookconvertrector_theme" web/modules/custom/hookconvertrector_theme
+          mkdir -p web/modules/custom web/themes/custom
+          for test in "${GITHUB_WORKSPACE}"/tests/functional/*/; do
+            name=$(basename "${test}")
+            if grep -qE '^type:[[:space:]]*.?theme.?[[:space:]]*$' "${test}fixture/${name}/${name}.info.yml"; then
+              target=web/themes/custom
+            else
+              target=web/modules/custom
+            fi
+            echo "Copying ${name} to ${target}"
+            cp -R "${test}fixture/${name}" "${target}/${name}"
+          done
 
       # dry-run is expected to return exit code 2 if there are changes, which we are expecting to happen, here.
       # an error code of 1 represents other errors.
@@ -73,7 +85,7 @@ jobs:
       - name: 'Run rector against Drupal (dry-run)'
         run: |
           cd ~/drupal
-          for d in web/modules/custom/*; do
+          for d in web/modules/custom/* web/themes/custom/*; do
             if [ -d "$d" ]; then
               echo "Processing $d"
               cp "${GITHUB_WORKSPACE}/tests/functional/$(basename "${d}")/rector.php" .
@@ -84,7 +96,7 @@ jobs:
       - name: 'Run rector against Drupal'
         run: |
           cd ~/drupal
-          for d in web/modules/custom/*; do
+          for d in web/modules/custom/* web/themes/custom/*; do
             if [ -d "$d" ]; then
               echo "Processing $d"
               cp "${GITHUB_WORKSPACE}/tests/functional/$(basename "${d}")/rector.php" .
@@ -101,8 +113,11 @@ jobs:
       - name: 'Check that the updated examples match expectations'
         run: |
           cd ~/drupal
-          for d in web/modules/custom/*; do
+          status=0
+          for d in web/modules/custom/* web/themes/custom/*; do
             if [ -d "$d" ]; then
-              diff --color -rubB "$d" "${GITHUB_WORKSPACE}/tests/functional/$(basename "${d}")/fixture/$(basename "${d}")_updated"
+              echo "Checking $d"
+              diff --color -rubB "$d" "${GITHUB_WORKSPACE}/tests/functional/$(basename "${d}")/fixture/$(basename "${d}")_updated" || status=1
             fi
           done
+          exit $status

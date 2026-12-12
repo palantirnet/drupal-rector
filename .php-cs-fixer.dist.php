@@ -10,6 +10,8 @@ $finder = (new PhpCsFixer\Finder())
     ->exclude([
         'functional/hookconvertrector/fixture',
         'functional/hookconvertrector_theme/fixture',
+        'functional/hookconvertrector_set/fixture',
+        'functional/hookconvertrector_set_composer/fixture',
     ])
     // Adapted from Drupal core's tests/bootstrap.php, keep it close to upstream.
     ->notPath('drupal-phpunit-bootstrap-file.php')
