@@ -265,6 +265,7 @@ CODE_SAMPLE
             // The file docblock belongs to the procedural file, not to the hook
             // that happens to follow it, so keep it off the node the hook class
             // method is built from.
+            $fileDocAtTop = $this->module && $this->isFirstStatementOfFile($node);
             $fileComments = $this->module ? $this->detachFileComments($node) : [];
             if ($this->module && ($method = $this->createMethodFromFunction($node))) {
                 $this->hookClass->stmts[] = $method;
@@ -290,7 +291,7 @@ CODE_SAMPLE
                     return $fileComments === [] ? $remove_node : $this->placeholderWithComments($fileComments);
                 }
                 $wrapper = $this->getLegacyHookFunction($node);
-                if ($fileComments !== [] && SimpleParameterProvider::provideBoolParameter(Option::AUTO_IMPORT_NAMES)) {
+                if ($fileComments !== [] && $fileDocAtTop && SimpleParameterProvider::provideBoolParameter(Option::AUTO_IMPORT_NAMES)) {
                     // Rector adds its imports above the first statement, and so
                     // above the file docblock this function carries. With the
                     // imports already in place under the docblock it adds the
@@ -341,6 +342,26 @@ CODE_SAMPLE
         $node->setAttribute('comments', array_slice($comments, $last + 1));
 
         return array_slice($comments, 0, $last + 1);
+    }
+
+    /**
+     * Whether nothing but the open tag, an optional strict_types declare,
+     * whitespace and comments precedes the function in the file.
+     *
+     * Only then is an @file docblock on the function the docblock of the file.
+     * Further down it is a second @file block or one after the imports, and the
+     * imports must not be placed under it.
+     */
+    private function isFirstStatementOfFile(Function_ $node): bool
+    {
+        $comments = $node->getComments();
+        $start = $comments !== [] ? $comments[0]->getStartFilePos() : $node->getStartFilePos();
+        if ($start < 0) {
+            return false;
+        }
+        $before = substr($this->getFile()->getFileContent(), 0, $start);
+
+        return preg_match('/^\s*<\?php\s+(declare\s*\(\s*strict_types\s*=\s*1\s*\)\s*;\s*)?$/i', $before) === 1;
     }
 
     /**
