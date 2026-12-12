@@ -4,9 +4,9 @@
  * @file
  * Mail hooks for the Hook convert rector set fixture.
  */
+
 use Drupal\Core\Hook\Attribute\LegacyHook;
 use Drupal\hookconvertrector_set\Hook\MailHooks;
-use Drupal\Core\Site\Settings;
 
 /**
  * Implements hook_mail_alter().

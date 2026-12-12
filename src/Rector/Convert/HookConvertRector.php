@@ -6,6 +6,7 @@ namespace DrupalRector\Rector\Convert;
 
 use Composer\InstalledVersions;
 use DrupalRector\Services\DrupalRectorSettings;
+use PhpParser\Comment;
 use PhpParser\Comment\Doc;
 use PhpParser\Modifiers;
 use PhpParser\Node;
@@ -19,6 +20,8 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\NodeVisitorAbstract;
+use Rector\Configuration\Option;
+use Rector\Configuration\Parameter\SimpleParameterProvider;
 use Rector\Doctrine\CodeQuality\Utils\CaseStringHelper;
 use Rector\NodeTypeResolver\Node\AttributeKey;
 use Rector\PhpParser\Printer\BetterStandardPrinter;
@@ -200,7 +203,10 @@ CODE_SAMPLE
         return [Function_::class, Use_::class];
     }
 
-    public function refactor(Node $node): Node|int|null
+    /**
+     * @return Node|Node[]|int|null
+     */
+    public function refactor(Node $node): Node|array|int|null
     {
         if ($this->nested) {
             return null;
@@ -256,11 +262,16 @@ CODE_SAMPLE
                 }
             }
 
+            // The file docblock belongs to the procedural file, not to the hook
+            // that happens to follow it, so keep it off the node the hook class
+            // method is built from.
+            $fileComments = $this->module ? $this->detachFileComments($node) : [];
             if ($this->module && ($method = $this->createMethodFromFunction($node))) {
                 $this->hookClass->stmts[] = $method;
                 if ($node->name->toString() === 'system_page_attachments') {
                     $method->stmts = [new Node\Stmt\Expression(new Node\Expr\FuncCall(new Node\Name('_system_page_attachments'), self::convertParamsToArgs($node)))];
                     $node->name = new Node\Identifier('_system_page_attachments');
+                    $this->attachComments($node, $fileComments);
 
                     return $node;
                 }
@@ -274,11 +285,106 @@ CODE_SAMPLE
 
                 // A function that other code still calls by name must stay, even
                 // when the module no longer needs the wrapper for old cores.
-                return $this->useLegacyWrapper || $this->isCalledByName($node->name->toString()) ? $this->getLegacyHookFunction($node) : $remove_node;
+                if (!$this->useLegacyWrapper && !$this->isCalledByName($node->name->toString())) {
+                    // Without a wrapper nothing is left to carry the docblock.
+                    return $fileComments === [] ? $remove_node : $this->placeholderWithComments($fileComments);
+                }
+                $wrapper = $this->getLegacyHookFunction($node);
+                if ($fileComments !== [] && SimpleParameterProvider::provideBoolParameter(Option::AUTO_IMPORT_NAMES)) {
+                    // Rector adds its imports above the first statement, and so
+                    // above the file docblock this function carries. With the
+                    // imports already in place under the docblock it adds the
+                    // rest next to them.
+                    $imports = $this->wrapperImportStmts();
+                    // A comment text ending in a newline makes the printer leave
+                    // a blank line between the docblock and the imports.
+                    $lastComment = array_pop($fileComments);
+                    $fileComments[] = new Doc($lastComment->getText()."\n", $lastComment->getStartLine(), $lastComment->getStartFilePos(), $lastComment->getStartTokenPos(), $lastComment->getEndLine(), $lastComment->getEndFilePos(), $lastComment->getEndTokenPos());
+                    $imports[0]->setAttribute('comments', $fileComments);
+
+                    return [...$imports, new Node\Stmt\Nop(), $wrapper];
+                }
+                $this->attachComments($wrapper, $fileComments);
+
+                return $wrapper;
             }
+            $this->attachComments($node, $fileComments);
         }
 
         return null;
+    }
+
+    /**
+     * Takes the file docblock off a function that carries it.
+     *
+     * php-parser attaches every comment before the first statement of a file to
+     * that statement, so the @file docblock rides along with the first
+     * function. The comments up to and including the last @file docblock belong
+     * to the file, the ones after it to the function.
+     *
+     * @return Comment[]
+     *                   The detached comments, empty when the function has no file docblock
+     */
+    private function detachFileComments(Function_ $node): array
+    {
+        $comments = $node->getComments();
+        $ownDoc = $node->getDocComment();
+        $last = null;
+        foreach ($comments as $i => $comment) {
+            if ($comment instanceof Doc && $comment !== $ownDoc && preg_match('/^\s*\*\s*@file\b/m', $comment->getText()) === 1) {
+                $last = $i;
+            }
+        }
+        if ($last === null) {
+            return [];
+        }
+        $node->setAttribute('comments', array_slice($comments, $last + 1));
+
+        return array_slice($comments, 0, $last + 1);
+    }
+
+    /**
+     * Puts detached file comments back in front of the node's own comments.
+     *
+     * @param Comment[] $fileComments
+     */
+    private function attachComments(Node $node, array $fileComments): void
+    {
+        if ($fileComments !== []) {
+            $node->setAttribute('comments', [...$fileComments, ...$node->getComments()]);
+        }
+    }
+
+    /**
+     * An empty statement that keeps the comments where a removed function was.
+     *
+     * @param Comment[] $comments
+     */
+    private function placeholderWithComments(array $comments): Node\Stmt\Nop
+    {
+        $nop = new Node\Stmt\Nop();
+        $nop->setAttribute('comments', $comments);
+
+        return $nop;
+    }
+
+    /**
+     * The imports the LegacyHook wrapper needs, as use statements.
+     *
+     * @return non-empty-list<Use_>
+     */
+    private function wrapperImportStmts(): array
+    {
+        $stmts = [];
+        foreach ($this->wrapperImports() as $name) {
+            $stmts[] = new Use_([
+                class_exists('PhpParser\Node\UseItem')
+                ? new Node\UseItem(new Node\Name($name))
+                : new Node\Stmt\UseUse(new Node\Name($name)),
+            ]);
+        }
+
+        return $stmts;
     }
 
     /**
@@ -1013,9 +1119,10 @@ CODE_SAMPLE
             }
         }
         $indent = '  ';
+        $step = '  ';
         if ($servicesLine === null) {
             $result = rtrim($services, " \t\r\n") === '' ? '' : rtrim($services, "\n")."\n\n";
-            $result .= "services:\n".self::serviceEntry($indent, $className);
+            $result .= "services:\n".self::serviceEntry($indent, $step, $className);
         } else {
             if (!in_array($m['value'], ['', '{}', '~', 'null', 'Null', 'NULL'], true)) {
                 // Something we do not know how to extend.
@@ -1025,6 +1132,7 @@ CODE_SAMPLE
             // that is blank, a comment or indented.
             $last = $servicesLine;
             $indentFound = false;
+            $stepFound = false;
             $count = count($lines);
             for ($i = $servicesLine + 1; $i < $count; ++$i) {
                 $line = $lines[$i];
@@ -1046,7 +1154,17 @@ CODE_SAMPLE
                 }
                 if (!$indentFound) {
                     $indent = $im['indent'];
+                    $step = $indent;
                     $indentFound = true;
+                } elseif (!$stepFound) {
+                    // The first line below the first entry that is indented
+                    // deeper than it gives the nesting step of this file.
+                    // Reaching a sibling first means that entry has no child
+                    // lines (`mod.a: {class: A}`), so the entry indent stays.
+                    if (strlen($im['indent']) > strlen($indent)) {
+                        $step = substr($im['indent'], strlen($indent));
+                    }
+                    $stepFound = true;
                 }
                 $last = $i;
             }
@@ -1056,7 +1174,7 @@ CODE_SAMPLE
             $lines[$servicesLine] = 'services:'.(($m['comment'] ?? '') !== '' ? ' '.$m['comment'] : '');
             $before = array_slice($lines, 0, $last + 1);
             $after = array_slice($lines, $last + 1);
-            $entry = rtrim(self::serviceEntry($indent, $className), "\n");
+            $entry = rtrim(self::serviceEntry($indent, $step, $className), "\n");
             $result = implode("\n", [...$before, ...($indentFound ? ['', $entry] : [$entry]), ...$after]);
             if (!str_ends_with($result, "\n")) {
                 $result .= "\n";
@@ -1077,9 +1195,9 @@ CODE_SAMPLE
         return $result;
     }
 
-    private static function serviceEntry(string $indent, string $className): string
+    private static function serviceEntry(string $indent, string $step, string $className): string
     {
-        return "$indent$className:\n$indent  class: $className\n$indent  autowire: true\n";
+        return "$indent$className:\n$indent{$step}class: $className\n$indent{$step}autowire: true\n";
     }
 
     /**

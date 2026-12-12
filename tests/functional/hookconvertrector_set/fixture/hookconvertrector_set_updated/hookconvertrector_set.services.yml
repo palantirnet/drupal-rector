@@ -12,12 +12,12 @@ services:
     # Keep this comment together with the services above.
 
     Drupal\hookconvertrector_set\Hook\HookconvertrectorSetHooks1:
-      class: Drupal\hookconvertrector_set\Hook\HookconvertrectorSetHooks1
-      autowire: true
+        class: Drupal\hookconvertrector_set\Hook\HookconvertrectorSetHooks1
+        autowire: true
 
     Drupal\hookconvertrector_set\Hook\MailHooks:
-      class: Drupal\hookconvertrector_set\Hook\MailHooks
-      autowire: true
+        class: Drupal\hookconvertrector_set\Hook\MailHooks
+        autowire: true
 
 parameters:
     hookconvertrector_set.default_limit: 10

@@ -30,14 +30,42 @@ class HookConvertRectorAddServiceEntryTest extends TestCase
 
     public static function provideCases(): \Iterator
     {
-        $entry = static fn (string $i): string => "$i".self::CLASS_NAME.":\n$i  class: ".self::CLASS_NAME."\n$i  autowire: true\n";
+        $entry = static fn (string $i, string $step = '  '): string => "$i".self::CLASS_NAME.":\n$i{$step}class: ".self::CLASS_NAME."\n$i{$step}autowire: true\n";
         yield 'two space indent' => [
             "services:\n  mod.a:\n    class: A\n",
             "services:\n  mod.a:\n    class: A\n\n".$entry('  '),
         ];
         yield 'four space indent' => [
             "services:\n    mod.a:\n        class: A\n",
-            "services:\n    mod.a:\n        class: A\n\n".$entry('    '),
+            "services:\n    mod.a:\n        class: A\n\n".$entry('    ', '    '),
+        ];
+        yield 'four space indent with two space nesting' => [
+            "services:\n    mod.a:\n      class: A\n",
+            "services:\n    mod.a:\n      class: A\n\n".$entry('    ', '  '),
+        ];
+        yield 'two space indent with four space nesting' => [
+            "services:\n  mod.a:\n      class: A\n",
+            "services:\n  mod.a:\n      class: A\n\n".$entry('  ', '    '),
+        ];
+        yield 'nesting step follows the first entry, not later ones' => [
+            "services:\n    mod.a:\n      class: A\n    mod.b:\n        class: B\n",
+            "services:\n    mod.a:\n      class: A\n    mod.b:\n        class: B\n\n".$entry('    ', '  '),
+        ];
+        yield 'first entry is a flow mapping' => [
+            "services:\n    mod.a: {class: A}\n    mod.b:\n        class: B\n",
+            "services:\n    mod.a: {class: A}\n    mod.b:\n        class: B\n\n".$entry('    ', '    '),
+        ];
+        yield 'first entry is null' => [
+            "services:\n  mod.a: ~\n",
+            "services:\n  mod.a: ~\n\n".$entry('  '),
+        ];
+        yield 'four space first entry without children' => [
+            "services:\n    mod.a: {class: A}\n",
+            "services:\n    mod.a: {class: A}\n\n".$entry('    ', '    '),
+        ];
+        yield 'comment between entry and its first child' => [
+            "services:\n    mod.a:\n        # about A\n        class: A\n",
+            "services:\n    mod.a:\n        # about A\n        class: A\n\n".$entry('    ', '    '),
         ];
         yield 'empty flow mapping' => [
             "services: {}\n",
