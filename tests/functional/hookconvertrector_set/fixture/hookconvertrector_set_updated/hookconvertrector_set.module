@@ -1,0 +1,46 @@
+<?php
+
+/**
+ * @file
+ * Hook implementations for the Hook convert rector set fixture.
+ */
+use Drupal\Core\Hook\Attribute\LegacyHook;
+use Drupal\Core\Routing\RouteMatchInterface;
+use Drupal\hookconvertrector_set\Hook\HookconvertrectorSetHooks1;
+use Drupal\hookconvertrector_set\Hook\PageHooks;
+use Drupal\Core\Form\FormStateInterface;
+
+require_once __DIR__ . '/includes/mail.inc';
+
+/**
+ * Implements hook_help().
+ */
+#[LegacyHook]
+function hookconvertrector_set_help($route_name, RouteMatchInterface $route_match) {
+    return \Drupal::service(HookconvertrectorSetHooks1::class)->help($route_name, $route_match);
+}
+
+/**
+ * Implements hook_form_alter().
+ */
+#[LegacyHook]
+function hookconvertrector_set_form_alter(&$form, FormStateInterface $form_state, $form_id) {
+    \Drupal::service(HookconvertrectorSetHooks1::class)->formAlter($form, $form_state, $form_id);
+}
+
+/**
+ * Implements hook_cron().
+ *
+ * Also called by name from \Drupal\hookconvertrector_set\Form\ExampleForm.
+ */
+#[LegacyHook]
+function hookconvertrector_set_cron() {
+    \Drupal::service(HookconvertrectorSetHooks1::class)->cron();
+}
+
+/**
+ * Implements hook_page_attachments_alter().
+ */
+function hookconvertrector_set_page_attachments_alter(array &$page) {
+    \Drupal::service(PageHooks::class)->pageAttachmentsAlter($page);
+}

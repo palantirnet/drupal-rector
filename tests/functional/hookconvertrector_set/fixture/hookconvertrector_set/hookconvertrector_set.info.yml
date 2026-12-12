@@ -1,0 +1,5 @@
+name: 'Hook convert rector set'
+type: module
+description: 'Functional fixture for HookConvertRector in a single run with the deprecation sets.'
+package: Testing
+core_version_requirement: ^10.3 || ^11

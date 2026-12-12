@@ -1,0 +1,19 @@
+<?php
+
+/**
+ * @file
+ * Hook implementations for the Hook convert rector set composer fixture.
+ */
+use Drupal\Core\Hook\Attribute\LegacyHook;
+use Drupal\hookconvertrector_set_composer\Hook\HookconvertrectorSetComposerHooks;
+use Drupal\Core\Form\FormStateInterface;
+
+/**
+ * Implements hook_cron().
+ *
+ * Also called by name from \Drupal\hookconvertrector_set_composer\Form\ExampleForm.
+ */
+#[LegacyHook]
+function hookconvertrector_set_composer_cron() {
+    \Drupal::service(HookconvertrectorSetComposerHooks::class)->cron();
+}

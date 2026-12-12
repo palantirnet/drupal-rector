@@ -1,0 +1,35 @@
+<?php
+
+/**
+ * @file
+ * Hook implementations for the Hook convert rector set composer fixture.
+ */
+
+use Drupal\Core\Form\FormStateInterface;
+
+/**
+ * Implements hook_form_alter().
+ */
+function hookconvertrector_set_composer_form_alter(&$form, FormStateInterface $form_state, $form_id) {
+    $form['size_hint'] = [
+        '#markup' => format_size(1048576),
+    ];
+}
+
+/**
+ * Implements hook_cron().
+ *
+ * Also called by name from \Drupal\hookconvertrector_set_composer\Form\ExampleForm.
+ */
+function hookconvertrector_set_composer_cron() {
+    \Drupal::state()->set('hookconvertrector_set_composer.last_run', 0);
+}
+
+/**
+ * Implements hook_page_top().
+ */
+function hookconvertrector_set_composer_page_top(array &$page_top) {
+    $page_top['hookconvertrector_set_composer'] = [
+        '#markup' => t('Welcome'),
+    ];
+}
