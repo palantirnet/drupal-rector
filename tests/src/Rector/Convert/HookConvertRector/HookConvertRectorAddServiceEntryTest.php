@@ -21,7 +21,7 @@ class HookConvertRectorAddServiceEntryTest extends TestCase
     {
         $result = HookConvertRector::addServiceEntry($existing, self::CLASS_NAME);
         $this->assertSame($expected, $result);
-        $parsed = Yaml::parse((string) $result);
+        $parsed = Yaml::parse((string) $result, Yaml::PARSE_CUSTOM_TAGS);
         $this->assertSame(
             ['class' => self::CLASS_NAME, 'autowire' => true],
             $parsed['services'][self::CLASS_NAME],
@@ -70,6 +70,10 @@ class HookConvertRectorAddServiceEntryTest extends TestCase
         yield 'section after services' => [
             "services:\n  mod.a:\n    class: A\nparameters:\n  foo: bar\n",
             "services:\n  mod.a:\n    class: A\n\n".$entry('  ')."parameters:\n  foo: bar\n",
+        ];
+        yield 'custom tags' => [
+            "services:\n  mod.a:\n    class: A\n    arguments: [!tagged_locator { tag: mod.b }, !service_closure '@mod.c']\n  mod.d:\n    class: D\n    arguments: [!tagged_iterator mod.e]\n",
+            "services:\n  mod.a:\n    class: A\n    arguments: [!tagged_locator { tag: mod.b }, !service_closure '@mod.c']\n  mod.d:\n    class: D\n    arguments: [!tagged_iterator mod.e]\n\n".$entry('  '),
         ];
         yield 'parameters only' => [
             "parameters:\n  foo: bar\n",

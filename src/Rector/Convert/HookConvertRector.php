@@ -930,7 +930,11 @@ CODE_SAMPLE
     {
         $services = is_file($fileName) ? (string) file_get_contents($fileName) : '';
         $updated = self::addServiceEntry($services, $fullyClassifiedClassName);
-        if ($updated !== null && $updated !== $services) {
+        if ($updated === null) {
+            // The hook class is already written and the procedural code calls
+            // it as a service, so a missing entry must not go unnoticed.
+            fwrite(\STDERR, "[WARNING] HookConvertRector could not add $fullyClassifiedClassName to $fileName, add it as an autowired service by hand.\n");
+        } elseif ($updated !== $services) {
             $this->writeFile($fileName, $updated);
         }
     }
@@ -1001,9 +1005,11 @@ CODE_SAMPLE
         }
         $yaml = 'Symfony\\Component\\Yaml\\Yaml';
         if (class_exists($yaml)) {
-            // Never leave a services.yml behind that does not parse.
+            // Never leave a services.yml behind that does not parse. Drupal
+            // parses with custom tags (!tagged_iterator, !tagged_locator,
+            // !service_closure), so they must not count as invalid here.
             try {
-                $yaml::parse($result);
+                $yaml::parse($result, $yaml::PARSE_CUSTOM_TAGS);
             } catch (\Throwable) {
                 return null;
             }
