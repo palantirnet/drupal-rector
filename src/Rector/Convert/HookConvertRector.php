@@ -599,6 +599,11 @@ CODE_SAMPLE
     }
 
     /**
+     * How many directories the hook class (src/Hook) is below the module.
+     */
+    public const HOOK_CLASS_DEPTH = 2;
+
+    /**
      * Hooks that must stay procedural.
      */
     private const PROCEDURAL_ONLY_HOOKS = [
@@ -625,6 +630,23 @@ CODE_SAMPLE
         return $info !== [] && !in_array($info['hook'], self::PROCEDURAL_ONLY_HOOKS);
     }
 
+    /**
+     * The path from the module directory to the directory of the current file.
+     *
+     * Empty for a file in the module directory itself, otherwise like
+     * '/includes'.
+     */
+    private function sourceDirSuffix(): string
+    {
+        $dir = str_replace('\\', '/', dirname($this->inputFilename));
+        $moduleDir = rtrim(str_replace('\\', '/', $this->moduleDir), '/');
+        if ($moduleDir !== '' && str_starts_with($dir, $moduleDir.'/')) {
+            return substr($dir, strlen($moduleDir));
+        }
+
+        return '';
+    }
+
     protected function createMethodFromFunction(Function_ $node): ?ClassMethod
     {
         if ($info = $this->getHookAndModuleName($node)) {
@@ -643,7 +665,7 @@ CODE_SAMPLE
             $node = $clone;
             // Resolve __FUNCTION__ and unqualify things so TRUE doesn't
             // become \TRUE.
-            $visitor = new class(new String_($node->name->toString())) extends NodeVisitorAbstract {
+            $visitor = new class(new String_($node->name->toString()), $this->sourceDirSuffix(), basename($this->inputFilename)) extends NodeVisitorAbstract {
                 /**
                  * Whether a t() call was rewritten to $this->t().
                  */
@@ -665,8 +687,26 @@ CODE_SAMPLE
 
                 private bool $rootSeen = false;
 
-                public function __construct(protected String_ $functionName)
+                public function __construct(protected String_ $functionName, private readonly string $sourceDirSuffix, private readonly string $sourceBasename)
                 {
+                }
+
+                /**
+                 * The directory of the original file, seen from the hook class.
+                 *
+                 * The hook class lives in src/Hook, two levels below the module
+                 * directory. The original file lives in the module directory
+                 * or in one of its subdirectories.
+                 */
+                private function originalDir(string $suffix = ''): Node\Expr
+                {
+                    $dir = new Node\Expr\FuncCall(new Node\Name('dirname'), [
+                        new Node\Arg(new Node\Scalar\MagicConst\Dir()),
+                        new Node\Arg(new Node\Scalar\Int_(HookConvertRector::HOOK_CLASS_DEPTH)),
+                    ]);
+                    $suffix = $this->sourceDirSuffix.$suffix;
+
+                    return $suffix === '' ? $dir : new Node\Expr\BinaryOp\Concat($dir, new String_($suffix));
                 }
 
                 public function enterNode(Node $node)
@@ -718,6 +758,15 @@ CODE_SAMPLE
 
                     if ($node instanceof Node\Expr\Array_) {
                         $node->setAttribute(AttributeKey::NEWLINED_ARRAY_PRINT, true);
+                    }
+
+                    // The body moves to src/Hook, so __DIR__ and __FILE__ must
+                    // keep pointing at the original file.
+                    if ($node instanceof Node\Scalar\MagicConst\Dir) {
+                        return $this->originalDir();
+                    }
+                    if ($node instanceof Node\Scalar\MagicConst\File) {
+                        return $this->originalDir('/'.$this->sourceBasename);
                     }
 
                     return $node instanceof Node\Scalar\MagicConst\Function_ ? $this->functionName : parent::leaveNode($node);
@@ -979,7 +1028,17 @@ CODE_SAMPLE
             $count = count($lines);
             for ($i = $servicesLine + 1; $i < $count; ++$i) {
                 $line = $lines[$i];
-                if (trim($line) === '' || preg_match('/^\s*#/', $line) === 1) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                if (preg_match('/^(?<indent>\s*)#/', $line, $cm) === 1) {
+                    // A comment indented as deep as the entries (or deeper)
+                    // belongs to the entry above it, so the new service must
+                    // go after it. Less indented comments head the next
+                    // top-level key and stay where they are.
+                    if ($indentFound && strlen($cm['indent']) >= strlen($indent)) {
+                        $last = $i;
+                    }
                     continue;
                 }
                 if (preg_match('/^(?<indent>[ ]+)\S/', $line, $im) !== 1) {

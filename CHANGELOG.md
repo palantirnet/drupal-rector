@@ -15,10 +15,14 @@ release-by-release.
 ### Fixed
 
 - `HookConvertRector` no longer writes an invalid `services.yml`. The new entry now follows the indentation of the existing entries (it was always two spaces), replaces an empty `services: {}` or `services: ~`, and is added at the end of the `services:` section instead of the end of the file. When the file can not be extended safely it is left untouched.
+- `HookConvertRector` no longer breaks `__DIR__` and `__FILE__` in hook bodies it moves to `src/Hook`. They are rewritten to `dirname(__DIR__, 2)` (plus the subdirectory for hooks in an `.inc` file below the module root) and to the path of the original file, so code such as `file_get_contents(__DIR__ . '/README.md')` in `hook_help` keeps reading the module's file.
+- `HookConvertRector` adds the new `services.yml` entry after a comment that closes the last existing service, instead of stranding that comment under the new entry.
 - `HookConvertRector` keeps a procedural hook function, as a `#[LegacyHook]` wrapper, when the module still calls it by name (directly or as a string callable) and no wrapper would otherwise be left, which used to cause "Function not found" errors.
 - `HookConvertRector` no longer converts functions that already delegate to a hook class: functions with a `LegacyHook` attribute (even when the import is missing) and functions whose body is only a call on `\Drupal::service(X::class)` or `\Drupal::classResolver(X::class)`.
 - `HookConvertRector` no longer generates a hook class whose name differs only in case from an existing file in `src/Hook`, or that clashes with an imported class of the same name.
 - `HookConvertRector` no longer produces `static` closures that use `$this` after rewriting `t()`, leaves `t()` alone inside nested classes and functions, and no longer imports `StringTranslationTrait` twice.
+- `AddSymfonyConstraintValidatorTypeDeclarationsRector` no longer produces a fatal "A void method must not return a value". `return NULL;` in `validate()` and `initialize()` becomes `return;`, and a method that returns any other value is left without `: void` so it can be fixed by hand.
+- The closures that wrap a call with by-reference arguments in `DeprecationHelper::backwardsCompatibleCall()` now also capture, by value, every other variable the call reads (for example `$hook` in `template_preprocess_field($variables, $hook)`). Before, those variables were undefined inside the closure.
 - The Drupal sets no longer make Rector report "These skipped rules are never registered". The incompatible Symfony and PHPUnit rules they skip are now also registered, so the warning is gone, and `rector validate-config` no longer fails on them, when your config doesn't load the sets those rules belong to. The rules still never run. If you added one of them to `withRules()` to silence the warning, remove it.
 
 ## [1.3.0] — 2026-12-11
