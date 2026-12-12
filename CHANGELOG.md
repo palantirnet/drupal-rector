@@ -14,6 +14,8 @@ release-by-release.
 
 ### Fixed
 
+- `HookConvertRector` keeps the `@file` docblock of a procedural file at the top of that file, above the imports it adds, and no longer copies it into the generated hook class. When the hook function that carried it is removed, the docblock stays behind in the procedural file.
+- `HookConvertRector` now writes the nested lines of a new `services.yml` entry with the nesting step of the file (four spaces in a file that nests by four) instead of a fixed two spaces.
 - `HookConvertRector` no longer writes an invalid `services.yml`. The new entry now follows the indentation of the existing entries (it was always two spaces), replaces an empty `services: {}` or `services: ~`, and is added at the end of the `services:` section instead of the end of the file. When the file can not be extended safely it is left untouched.
 - `HookConvertRector` no longer breaks `__DIR__` and `__FILE__` in hook bodies it moves to `src/Hook`. They are rewritten to `dirname(__DIR__, 2)` (plus the subdirectory for hooks in an `.inc` file below the module root) and to the path of the original file, so code such as `file_get_contents(__DIR__ . '/README.md')` in `hook_help` keeps reading the module's file.
 - `HookConvertRector` adds the new `services.yml` entry after a comment that closes the last existing service, instead of stranding that comment under the new entry.
