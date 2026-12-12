@@ -1,0 +1,5 @@
+name: 'Hook convert rector set composer'
+type: module
+description: 'Functional fixture for HookConvertRector with the composer-based set.'
+package: Testing
+core_version_requirement: ^11.3

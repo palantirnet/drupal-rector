@@ -1,0 +1,3 @@
+services:
+    hookconvertrector_set_composer.helper:
+        class: Drupal\hookconvertrector_set_composer\Helper
