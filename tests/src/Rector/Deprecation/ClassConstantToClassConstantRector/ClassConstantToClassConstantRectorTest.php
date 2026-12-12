@@ -42,6 +42,22 @@ class ClassConstantToClassConstantRectorTest extends AbstractDrupalRectorTestCas
         return self::yieldFilesFromDirectory(__DIR__.'/fixture-below-version');
     }
 
+    #[DataProvider('provideDataMinimumCore')]
+    public function testMinimumCoreIntroducedVersion(string $filePath): void
+    {
+        // No wrapper is needed: the plain replacement is valid everywhere.
+        static::getContainer()->make(DrupalRectorSettings::class)->setMinimumCoreVersionSupported('10.3.0');
+        $this->doTestFile($filePath);
+    }
+
+    /**
+     * @return Iterator<<string>>
+     */
+    public static function provideDataMinimumCore(): \Iterator
+    {
+        return self::yieldFilesFromDirectory(__DIR__.'/fixture-min-core');
+    }
+
     public function provideConfigFilePath(): string
     {
         // must be implemented

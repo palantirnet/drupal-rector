@@ -14,6 +14,7 @@ release-by-release.
 
 ### Fixed
 
+- Rules that replace a constant or call and wrap the result in `DeprecationHelper::backwardsCompatibleCall()` no longer do that where PHP only allows a constant expression: parameter defaults, property defaults, class and global constants, enum cases, static variable defaults and attribute arguments. A call there is a fatal error ("Constant expression contains invalid operations"), which `FileSystemInterface::EXISTS_*` in a parameter default used to produce. The code is now left unchanged in those places when the project still supports a core older than the replacement; when it does not, the plain replacement (for example `FileExists::Rename`) is still applied.
 - `HookConvertRector` only treats an `@file` docblock as the docblock of the file, and puts the `LegacyHook` imports under it, when the function that carries it is the first statement of the file. A second `@file` block in the middle of a module, or one that follows the existing `use` statements, no longer moves the imports into the middle of the file or adds a duplicate `use` for `LegacyHook`.
 
 ## [1.3.1] — 2026-12-12
