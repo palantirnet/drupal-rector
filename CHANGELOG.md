@@ -12,9 +12,11 @@ release-by-release.
 
 ## [Unreleased]
 
+## [1.3.2] — 2026-12-12
+
 ### Fixed
 
-- `HookConvertRector` only treats an `@file` docblock as the docblock of the file, and puts the `LegacyHook` imports under it, when the function that carries it is the first statement of the file. A second `@file` block in the middle of a module, or one that follows the existing `use` statements, no longer moves the imports into the middle of the file or adds a duplicate `use` for `LegacyHook`.
+- `HookConvertRector` only treats an `@file` docblock as the docblock of the file, and puts the `LegacyHook` imports under it, when the function that carries it is the first statement of the file. A second `@file` block in the middle of a module, or one that follows the existing `use` statements, no longer moves the imports into the middle of the file or adds a duplicate `use` for `LegacyHook`. ([#492](https://github.com/palantirnet/drupal-rector/pull/492))
 
 ## [1.3.1] — 2026-12-12
 
