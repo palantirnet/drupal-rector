@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace DrupalRector\Tests;
 
 use DrupalRector\Services\DrupalRectorSettings;
+use PHPStan\DependencyInjection\ContainerFactory;
+use Rector\NodeTypeResolver\DependencyInjection\PHPStanServicesFactory;
 use Rector\Testing\PHPUnit\AbstractRectorTestCase;
 
 abstract class AbstractDrupalRectorTestCase extends AbstractRectorTestCase
@@ -29,6 +31,19 @@ abstract class AbstractDrupalRectorTestCase extends AbstractRectorTestCase
         }
 
         return __DIR__.'/../composer-json/drupal-core-'.$matches[1].'.json';
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // A PHPStan rule test installs the reflection provider of its own
+        // container as PHPStan's global one, and that provider does not know the
+        // classes declared in a fixture. Rector's container is built only once,
+        // so make it the active one again before every test.
+        ContainerFactory::postInitializeContainer(
+            static::getContainer()->get(PHPStanServicesFactory::class)->getContainer()
+        );
     }
 
     protected function tearDown(): void
